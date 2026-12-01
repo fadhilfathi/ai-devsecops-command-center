@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Fail-closed credential keyring (`AICC_CREDENTIAL_KEYS`)**: moved
+  `loadCredentialKeyring` into `@aicc/shared/crypto` and made it
+  fail-closed in every environment. Malformed `AICC_CREDENTIAL_KEYS`
+  values now always throw `CryptoConfigError` instead of downgrading to
+  plaintext; unset values refuse to boot unless `NODE_ENV !== 'production'`
+  and `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1` (or `true`) is explicitly set.
+  Removed the invalid 27-byte placeholder from `.env.example` and updated
+  ADR-0016 and `docs/quick-start.md`.
+
 - **`kubernetes-service` SSRF hardening**: eliminated the DNS-rebinding
   TOCTOU window in `LiveProvider` by replacing the default `node-fetch`
   transport with a pinned `node:https` `HttpLibrary`

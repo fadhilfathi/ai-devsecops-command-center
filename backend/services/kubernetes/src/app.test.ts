@@ -1,8 +1,32 @@
-import { test, expect } from 'vitest';
+import { afterEach, beforeEach, test, expect } from 'vitest';
 import { signAccessToken, AUTH_DEV_DEFAULT_SECRET } from '@aicc/shared';
+import { CryptoConfigError, generateKey } from '@aicc/shared/crypto';
 import { buildServer } from './index.js';
 
 const tokenOpts = { secret: AUTH_DEV_DEFAULT_SECRET, issuer: 'aicc', audience: 'aicc-api' };
+const TEST_CREDENTIAL_KEYS = `v1:${generateKey()}`;
+
+let prevCredentialKeys: string | undefined;
+let prevAllowPlaintext: string | undefined;
+
+beforeEach(() => {
+  prevCredentialKeys = process.env.AICC_CREDENTIAL_KEYS;
+  prevAllowPlaintext = process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+  process.env.AICC_CREDENTIAL_KEYS = TEST_CREDENTIAL_KEYS;
+  delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+});
+
+afterEach(() => {
+  if (prevCredentialKeys === undefined) delete process.env.AICC_CREDENTIAL_KEYS;
+  else process.env.AICC_CREDENTIAL_KEYS = prevCredentialKeys;
+  if (prevAllowPlaintext === undefined) delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+  else process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = prevAllowPlaintext;
+});
+
+test('buildServer refuses to boot when AICC_CREDENTIAL_KEYS is unset without opt-in', async () => {
+  delete process.env.AICC_CREDENTIAL_KEYS;
+  await expect(buildServer()).rejects.toThrow(CryptoConfigError);
+});
 
 test('GET /healthz returns ok', async () => {
   const server = await buildServer();

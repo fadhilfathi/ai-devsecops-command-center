@@ -135,3 +135,48 @@ export function decryptSecret(
 export function generateKey(): string {
   return randomBytes(KEY_BYTES).toString('base64');
 }
+
+export interface KeyringLogger {
+  warn: (msg: string) => void;
+}
+
+const KEY_GEN_CMD = `node -e "console.log('v1:' + require('crypto').randomBytes(32).toString('base64'))"`;
+
+/**
+ * Loads the credential encryption keyring from `AICC_CREDENTIAL_KEYS` (ADR-0016).
+ *
+ * Fail-closed in every environment:
+ * - A non-empty `AICC_CREDENTIAL_KEYS` is always parsed strictly; a malformed
+ *   value throws `CryptoConfigError` in every environment (never downgrades
+ *   to plaintext).
+ * - An unset/empty value throws in `production` (ignoring any plaintext opt-in)
+ *   and also throws in non-production unless `AICC_ALLOW_PLAINTEXT_CREDENTIALS`
+ *   is explicitly set to `'1'` or `'true'`.
+ */
+export function loadCredentialKeyring(
+  environment: string,
+  logger: KeyringLogger,
+): Keyring | undefined {
+  const raw = process.env.AICC_CREDENTIAL_KEYS?.trim();
+  if (raw) {
+    return parseKeyring(raw);
+  }
+
+  if (environment === 'production') {
+    throw new CryptoConfigError(
+      'AICC_CREDENTIAL_KEYS must be set in production (refusing to boot and store credentials in plaintext)',
+    );
+  }
+
+  const allowPlaintext = process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS?.trim();
+  if (allowPlaintext === '1' || allowPlaintext === 'true') {
+    logger.warn(
+      'AICC_CREDENTIAL_KEYS not set and AICC_ALLOW_PLAINTEXT_CREDENTIALS is enabled — credentials will be stored in plaintext (non-production only, see ADR-0016)',
+    );
+    return undefined;
+  }
+
+  throw new CryptoConfigError(
+    `AICC_CREDENTIAL_KEYS is not set. Generate a key with:\n  ${KEY_GEN_CMD}\nOr for local development only, opt into plaintext storage with AICC_ALLOW_PLAINTEXT_CREDENTIALS=1 (see ADR-0016).`,
+  );
+}
