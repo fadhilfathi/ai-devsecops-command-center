@@ -16,6 +16,8 @@ import {
   AppsV1Api,
   NetworkingV1Api,
   VersionApi,
+  ServerConfiguration,
+  createConfiguration,
 } from '@kubernetes/client-node';
 import type {
   Cluster,
@@ -38,7 +40,11 @@ import {
   type TestConnectionResult,
 } from './registry.js';
 import type { ClusterConnection, ClusterRepository } from '../repositories/cluster.repository.js';
-import { checkServerUrlDns, type HostnameResolver } from '../ssrf-guard.js';
+import {
+  checkServerUrlDns,
+  createSsrfSafeHttpLibrary,
+  type HostnameResolver,
+} from '../ssrf-guard.js';
 import {
   mapNamespace,
   mapPod,
@@ -57,9 +63,15 @@ export interface K8sClients {
   version: VersionApi;
 }
 
-export type ClientFactory = (conn: ClusterConnection) => K8sClients;
+export type ClientFactory = (
+  conn: ClusterConnection,
+  resolveHostname?: HostnameResolver,
+) => K8sClients;
 
-export function defaultClientFactory(conn: ClusterConnection): K8sClients {
+export function defaultClientFactory(
+  conn: ClusterConnection,
+  resolveHostname?: HostnameResolver,
+): K8sClients {
   const kc = new KubeConfig();
   kc.loadFromClusterAndUser(
     {
@@ -70,11 +82,28 @@ export function defaultClientFactory(conn: ClusterConnection): K8sClients {
     },
     { name: 'aicc-user', token: conn.token },
   );
+
+  const ca = conn.caBundle ? Buffer.from(conn.caBundle, 'base64') : undefined;
+  const httpApi = createSsrfSafeHttpLibrary({
+    ca,
+    rejectUnauthorized: !(conn.insecureSkipVerify ?? false),
+    ssrf: {
+      allowPrivateApi: process.env.AICC_K8S_ALLOW_PRIVATE_API === 'true',
+      resolveHostname,
+    },
+  });
+
+  const config = createConfiguration({
+    baseServer: new ServerConfiguration(conn.server, {}),
+    authMethods: { default: kc },
+    httpApi,
+  });
+
   return {
-    core: kc.makeApiClient(CoreV1Api),
-    apps: kc.makeApiClient(AppsV1Api),
-    networking: kc.makeApiClient(NetworkingV1Api),
-    version: kc.makeApiClient(VersionApi),
+    core: new CoreV1Api(config),
+    apps: new AppsV1Api(config),
+    networking: new NetworkingV1Api(config),
+    version: new VersionApi(config),
   };
 }
 
@@ -160,7 +189,7 @@ export class LiveProvider implements KubernetesProvider {
       this.cache.set(key, cached);
       return cached.clients;
     }
-    const clients = this.clientFactory(conn);
+    const clients = this.clientFactory(conn, this.resolveHostname);
     this.cache.delete(key);
     this.cache.set(key, { clients, fingerprint });
     if (this.cache.size > MAX_CACHE_ENTRIES) {
@@ -185,12 +214,15 @@ export class LiveProvider implements KubernetesProvider {
     const started = Date.now();
     try {
       await this.assertServerAllowed(input.server);
-      const clients = this.clientFactory({
-        server: input.server,
-        token: input.token,
-        caBundle: input.caBundle,
-        insecureSkipVerify: input.insecureSkipVerify,
-      });
+      const clients = this.clientFactory(
+        {
+          server: input.server,
+          token: input.token,
+          caBundle: input.caBundle,
+          insecureSkipVerify: input.insecureSkipVerify,
+        },
+        this.resolveHostname,
+      );
       const info = await clients.version.getCode();
       return {
         ok: true,
