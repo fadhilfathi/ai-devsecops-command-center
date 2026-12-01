@@ -39,12 +39,15 @@ NULL)` and confirm it's `0`.
      verifying** would make any row still encrypted under it
      permanently undecryptable — the old key must stay in the keyring
      until every row has been moved off it.
-- **kubernetes-service config** (`src/config.ts`, mirrors
-  `loadServiceConfig`'s `AUTH_JWT_SECRET` handling): in production, a
-  missing or malformed `AICC_CREDENTIAL_KEYS` refuses to boot. In dev,
-  an unset/invalid value falls back to plaintext storage with a single
-  logged warning, so existing dev flows and tests keep working with no
-  setup.
+- **Fail-closed keyring loader** (`@aicc/shared/crypto`'s
+  `loadCredentialKeyring`, delegated by `kubernetes-service`'s
+  `src/config.ts`): fail-closed in every environment. If
+  `AICC_CREDENTIAL_KEYS` is set to a malformed value, boot always fails
+  with `CryptoConfigError` (never downgrading to plaintext). If unset,
+  boot fails unless `NODE_ENV !== 'production'` **and**
+  `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1` (or `true`) is explicitly set,
+  in which case plaintext storage is used with a warning. Production
+  always ignores `AICC_ALLOW_PLAINTEXT_CREDENTIALS`.
 - **Schema**: migration `002_cluster_credential_columns` adds
   `token_enc`, `ca_bundle_enc`, `credential_key_id` alongside the
   existing `token`/`ca_bundle` columns. `getConnection()` prefers the
@@ -114,9 +117,9 @@ keyring, logger)`, also in `src/db/migrations.ts`, runs at startup
 
 ## Consequences
 
-- `AICC_CREDENTIAL_KEYS` is a new required production secret; `.env.example`
-  documents its format and a generation command. Local/dev/CI keep
-  working unset (plaintext, one warning).
+- `AICC_CREDENTIAL_KEYS` is required by default in every environment;
+  `.env.example` documents its format, a 1-line generation command, and
+  the non-production `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1` opt-in.
 - Adding a keyring to an existing deployment (DB already has plaintext
   rows) is zero-downtime: set the env var, redeploy, `migrateCredentials`
   runs automatically on the next boot.

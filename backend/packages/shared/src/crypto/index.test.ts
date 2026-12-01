@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createCipherKeyring,
   decryptSecret,
   encryptSecret,
   generateKey,
+  loadCredentialKeyring,
   parseKeyring,
   CryptoConfigError,
   DecryptError,
@@ -92,4 +93,93 @@ describe('encryptSecret / decryptSecret', () => {
     expect(() => decryptSecret(kr, 'plain-old-token')).toThrow(DecryptError);
     expect(decryptSecret(kr, 'plain-old-token', { allowPlaintext: true })).toBe('plain-old-token');
   });
+});
+
+describe('loadCredentialKeyring', () => {
+  let prevKeys: string | undefined;
+  let prevAllow: string | undefined;
+
+  beforeEach(() => {
+    prevKeys = process.env.AICC_CREDENTIAL_KEYS;
+    prevAllow = process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+    delete process.env.AICC_CREDENTIAL_KEYS;
+    delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+  });
+
+  afterEach(() => {
+    if (prevKeys === undefined) delete process.env.AICC_CREDENTIAL_KEYS;
+    else process.env.AICC_CREDENTIAL_KEYS = prevKeys;
+    if (prevAllow === undefined) delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+    else process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = prevAllow;
+  });
+
+  it('throws in production when unset', () => {
+    const logger = { warn: vi.fn() };
+    expect(() => loadCredentialKeyring('production', logger)).toThrow(CryptoConfigError);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('still throws in production when unset even with AICC_ALLOW_PLAINTEXT_CREDENTIALS=1', () => {
+    process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = '1';
+    const logger = { warn: vi.fn() };
+    expect(() => loadCredentialKeyring('production', logger)).toThrow(CryptoConfigError);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('throws with actionable message in development when unset without opt-in', () => {
+    const logger = { warn: vi.fn() };
+    expect(() => loadCredentialKeyring('development', logger)).toThrow(CryptoConfigError);
+    try {
+      loadCredentialKeyring('development', logger);
+    } catch (err) {
+      const msg = (err as Error).message;
+      expect(msg).toContain('randomBytes(32)');
+      expect(msg).toContain('AICC_ALLOW_PLAINTEXT_CREDENTIALS=1');
+    }
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['1', 'true'])(
+    'returns undefined and logs a warning in development when unset with AICC_ALLOW_PLAINTEXT_CREDENTIALS=%s',
+    (optIn) => {
+      process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = optIn;
+      const logger = { warn: vi.fn() };
+      expect(loadCredentialKeyring('development', logger)).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('throws without leaking key material on malformed AICC_CREDENTIAL_KEYS even with plaintext opt-in', () => {
+    process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = '1';
+    const logger = { warn: vi.fn() };
+
+    // Old 27-byte placeholder from .env.example
+    process.env.AICC_CREDENTIAL_KEYS = 'v1:change-me-generate-a-real-32-byte-base64-key';
+    expect(() => loadCredentialKeyring('development', logger)).toThrow(CryptoConfigError);
+
+    // Raw secret pasted without keyId prefix
+    const rawSecret = 'SUPER_SECRET_RAW_MATERIAL_DO_NOT_LEAK_1234567890';
+    process.env.AICC_CREDENTIAL_KEYS = rawSecret;
+    try {
+      loadCredentialKeyring('development', logger);
+      expect.unreachable('expected CryptoConfigError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(CryptoConfigError);
+      expect((err as Error).message).not.toContain(rawSecret);
+    }
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['development', 'production'])(
+    'returns parsed Keyring in %s when AICC_CREDENTIAL_KEYS is valid',
+    (env) => {
+      process.env.AICC_CREDENTIAL_KEYS = `v1:${KEY_A}`;
+      const logger = { warn: vi.fn() };
+      const kr = loadCredentialKeyring(env, logger);
+      expect(kr).toBeDefined();
+      expect(kr?.activeKeyId).toBe('v1');
+      expect(kr?.keys.size).toBe(1);
+      expect(logger.warn).not.toHaveBeenCalled();
+    },
+  );
 });

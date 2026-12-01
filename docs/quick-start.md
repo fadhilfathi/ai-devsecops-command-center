@@ -58,13 +58,16 @@ Set real values anyway if you want realistic behavior:
   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
   ```
 - **`AICC_CREDENTIAL_KEYS`** — AES-256-GCM keyring kubernetes-service uses
-  to encrypt stored cluster credentials (`v1:<base64-32-bytes>`). Unset =
-  plaintext storage with a one-time warning in dev; a production boot
-  without it refuses to start (`backend/services/kubernetes/src/config.ts`).
-  Same generation command as above, prefixed with a key id:
+  to encrypt stored cluster credentials (`v1:<base64-32-bytes>`).
+  Fail-closed in every environment: a missing or malformed value refuses
+  to start (`@aicc/shared/crypto` / `backend/services/kubernetes/src/config.ts`).
+  Generate a key:
   ```bash
-  echo "v1:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"
+  node -e "console.log('v1:' + require('crypto').randomBytes(32).toString('base64'))"
   ```
+  For local development only, you can opt into plaintext storage instead
+  by setting `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1` (ignored when
+  `NODE_ENV=production`).
 - **`AICC_K8S_ALLOW_PRIVATE_API`** — kubernetes-service's cluster
   `server` URL SSRF guard rejects loopback addresses by default (a real
   cluster API server is never on `localhost`). Set to `true` for local
