@@ -128,6 +128,7 @@ test('listNamespaces builds a client from the cluster connection and maps namesp
   expect(namespaces[0]?.name).toBe('default');
   expect(clientFactory).toHaveBeenCalledWith(
     expect.objectContaining({ server: cluster.server, token: 'tok' }),
+    PUBLIC_RESOLVER,
   );
 });
 

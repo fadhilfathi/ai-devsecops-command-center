@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`kubernetes-service` SSRF hardening**: eliminated the DNS-rebinding
+  TOCTOU window in `LiveProvider` by replacing the default `node-fetch`
+  transport with a pinned `node:https` `HttpLibrary`
+  (`createSsrfSafeHttpLibrary` + `createSsrfSafeLookup`) that validates
+  every resolved IP at socket dial time, disables keep-alive pooling,
+  explicitly enforces `rejectUnauthorized`, and rejects HTTP 3xx
+  redirects instead of following them. Hardened `ssrf-guard.ts` with a
+  128-bit numeric IPv6 parser (uncompressed forms, `%zoneId` stripping,
+  SIIT `::ffff:0:0:0/96`, local NAT64 `64:ff9b:1::/48`, multicast
+  `ff00::/8`), Azure WireServer (`168.63.129.16`), IPv4
+  multicast/reserved (`224.0.0.0/3`), and fail-closed handling for
+  unrecognized resolver addresses.
+
 ### Added
 
 - **S12-1**: repository release readiness, applied rather than
