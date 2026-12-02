@@ -18,11 +18,13 @@ export interface CreateUserInput {
 }
 
 export interface UserRepository {
-  list(): Promise<User[]>;
-  findById(id: UUID): Promise<User | undefined>;
-  findByEmail(email: string): Promise<User | undefined>;
+  list(tenantId: UUID): Promise<User[]>;
+  findById(tenantId: UUID, id: UUID): Promise<User | undefined>;
+  findByEmail(tenantId: UUID, email: string): Promise<User | undefined>;
+  /** Unscoped lookup used ONLY by unauthenticated dev-login (ADR-0013). */
+  findByEmailForLogin(email: string): Promise<User | undefined>;
   create(input: CreateUserInput): Promise<User>;
-  setActive(id: UUID, active: boolean): Promise<User | undefined>;
+  setActive(tenantId: UUID, id: UUID, active: boolean): Promise<User | undefined>;
 }
 
 function newId(): UUID {
@@ -53,13 +55,20 @@ export function buildUserRepository(): UserRepository {
   });
 
   return {
-    async list() {
-      return Array.from(users.values());
+    async list(tenantId) {
+      return Array.from(users.values()).filter((u) => u.tenantId === tenantId);
     },
-    async findById(id) {
-      return users.get(id);
+    async findById(tenantId, id) {
+      const u = users.get(id);
+      return u && u.tenantId === tenantId ? u : undefined;
     },
-    async findByEmail(email) {
+    async findByEmail(tenantId, email) {
+      for (const u of users.values()) {
+        if (u.tenantId === tenantId && u.email === email) return u;
+      }
+      return undefined;
+    },
+    async findByEmailForLogin(email) {
       for (const u of users.values()) if (u.email === email) return u;
       return undefined;
     },
@@ -70,9 +79,9 @@ export function buildUserRepository(): UserRepository {
       users.set(id, user);
       return user;
     },
-    async setActive(id, active) {
+    async setActive(tenantId, id, active) {
       const u = users.get(id);
-      if (!u) return undefined;
+      if (!u || u.tenantId !== tenantId) return undefined;
       const updated: User = { ...u, active, updatedAt: now() };
       users.set(id, updated);
       return updated;
@@ -106,15 +115,28 @@ function rowToUser(row: UserRow): User {
 
 export function buildPgUserRepository(db: Queryable): UserRepository {
   return {
-    async list() {
-      const { rows } = await db.query<UserRow>('SELECT * FROM users ORDER BY created_at ASC');
+    async list(tenantId) {
+      const { rows } = await db.query<UserRow>(
+        'SELECT * FROM users WHERE tenant_id = $1 ORDER BY created_at ASC',
+        [tenantId],
+      );
       return rows.map(rowToUser);
     },
-    async findById(id) {
-      const { rows } = await db.query<UserRow>('SELECT * FROM users WHERE id = $1', [id]);
+    async findById(tenantId, id) {
+      const { rows } = await db.query<UserRow>(
+        'SELECT * FROM users WHERE id = $1 AND tenant_id = $2',
+        [id, tenantId],
+      );
       return rows[0] ? rowToUser(rows[0]) : undefined;
     },
-    async findByEmail(email) {
+    async findByEmail(tenantId, email) {
+      const { rows } = await db.query<UserRow>(
+        'SELECT * FROM users WHERE tenant_id = $1 AND email = $2',
+        [tenantId, email],
+      );
+      return rows[0] ? rowToUser(rows[0]) : undefined;
+    },
+    async findByEmailForLogin(email) {
       const { rows } = await db.query<UserRow>('SELECT * FROM users WHERE email = $1', [email]);
       return rows[0] ? rowToUser(rows[0]) : undefined;
     },
@@ -127,10 +149,10 @@ export function buildPgUserRepository(db: Queryable): UserRepository {
       );
       return rowToUser(rows[0]!);
     },
-    async setActive(id, active) {
+    async setActive(tenantId, id, active) {
       const { rows } = await db.query<UserRow>(
-        'UPDATE users SET active = $2, updated_at = now() WHERE id = $1 RETURNING *',
-        [id, active],
+        'UPDATE users SET active = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *',
+        [id, tenantId, active],
       );
       return rows[0] ? rowToUser(rows[0]) : undefined;
     },

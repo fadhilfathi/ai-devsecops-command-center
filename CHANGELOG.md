@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`auth-service` tenant-scoped `UserRepository` and user routes**:
+  scoped `UserRepository` (`list`, `findById`, `findByEmail`, `setActive`)
+  by `tenantId` in both in-memory and Postgres implementations, and added
+  an explicit unscoped `findByEmailForLogin` used only by unauthenticated
+  `POST /v1/auth/dev-login` (ADR-0013). Updated `GET /v1/auth/me`,
+  `GET /v1/users`, `POST /v1/users`, and `PATCH /v1/users/:id/role` to
+  require `req.tenantId` from the verified JWT, removing `tenantId` from
+  `CreateUserSchema` so client-supplied tenant IDs are ignored.
+
 - **`integration-service` PAT encryption at rest & boot keyring enforcement**:
   `integration-service` now enforces `loadCredentialKeyring` at boot
   (fail-closed in every environment, matching `kubernetes-service`),

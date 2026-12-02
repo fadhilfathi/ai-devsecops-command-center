@@ -509,6 +509,6 @@ persistent, and a table would be the wrong tool:
   row would be worse than no row.
 
 Release 1.0 readiness beyond this sprint: real credential-based
-authentication (auth-service still has only password-less `dev-login`),
-and tenant scoping on `UserRepository` (`list`/`findById`/`findByEmail`/
-`setActive` take no `tenantId` in both implementations).
+authentication (auth-service still has only password-less `dev-login`).
+Tenant scoping on `UserRepository` (`list`/`findById`/`findByEmail`/
+`setActive`) and `auth-service` user routes is **done**.

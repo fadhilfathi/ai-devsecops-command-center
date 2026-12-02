@@ -22,7 +22,11 @@ test('GET /metrics returns Prometheus metrics', async () => {
 
 test('GET /v1/users returns the user list', async () => {
   const server = await buildServer();
-  const res = await server.inject({ method: 'GET', url: '/v1/users' });
+  const res = await server.inject({
+    method: 'GET',
+    url: '/v1/users',
+    headers: { 'x-tenant-id': '00000000-0000-4000-8000-000000000000' },
+  });
   expect(res.statusCode).toBe(200);
   const body = res.json();
   expect(Array.isArray(body.items)).toBe(true);

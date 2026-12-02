@@ -4,7 +4,7 @@
  * Sprint 1 uses email + password-less dev login (POST /dev-login).
  * Real credential-based auth, MFA, and SSO are added in Sprint 2.
  */
-import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   AppError,
@@ -37,8 +37,15 @@ const CreateUserSchema = z.object({
   email: z.string().email(),
   displayName: z.string().min(1).max(120),
   role: z.enum(['platform_admin', 'security_analyst', 'compliance_officer', 'developer', 'viewer']),
-  tenantId: z.string().uuid(),
 });
+
+function requireTenant(tenantId: string | undefined, reply: FastifyReply): string | undefined {
+  if (!tenantId) {
+    reply.code(400).send({ error: 'BadRequest', message: 'Missing tenant context' });
+    return undefined;
+  }
+  return tenantId;
+}
 
 export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyInstance, opts) => {
   const { logger, users, tokens, bus, environment } = opts;
@@ -58,7 +65,7 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
       { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
       async (req, reply) => {
         const body = LoginSchema.parse(req.body);
-        const user = await users.findByEmail(body.email);
+        const user = await users.findByEmailForLogin(body.email);
         if (!user) throw new NotFoundError('User', body.email);
         if (!user.active) throw new ForbiddenError('User is inactive');
 
@@ -109,32 +116,40 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
   });
 
   // GET /v1/auth/me
-  server.get('/v1/auth/me', async (req) => {
+  server.get('/v1/auth/me', async (req, reply) => {
     if (!req.userId) throw new UnauthorizedError();
-    const user = await users.findById(req.userId);
+    const tenantId = requireTenant(req.tenantId, reply);
+    if (!tenantId) return;
+    const user = await users.findById(tenantId, req.userId);
     if (!user) throw new NotFoundError('User', req.userId);
     return { user };
   });
 
   // GET /v1/users
-  server.get('/v1/users', async () => {
-    const list = await users.list();
+  server.get('/v1/users', async (req, reply) => {
+    const tenantId = requireTenant(req.tenantId, reply);
+    if (!tenantId) return;
+    const list = await users.list(tenantId);
     return { items: list, total: list.length, page: 1, pageSize: list.length };
   });
 
   // POST /v1/users
   server.post('/v1/users', async (req, reply) => {
+    const tenantId = requireTenant(req.tenantId, reply);
+    if (!tenantId) return;
     const body = CreateUserSchema.parse(req.body);
-    const user = await users.create(body);
+    const user = await users.create({ ...body, tenantId });
     reply.code(201).send({ user });
   });
 
   // PATCH /v1/users/:id/role
   server.patch<{ Params: { id: string }; Body: { role: UserRole } }>(
     '/v1/users/:id/role',
-    async (req) => {
+    async (req, reply) => {
+      const tenantId = requireTenant(req.tenantId, reply);
+      if (!tenantId) return;
       const body = z.object({ role: CreateUserSchema.shape.role }).parse(req.body);
-      const updated = await users.findById(req.params.id);
+      const updated = await users.findById(tenantId, req.params.id);
       if (!updated) throw new NotFoundError('User', req.params.id);
       // In a real impl we'd persist the role change. Sprint 1 only validates.
       logger.info({ userId: updated.id, role: body.role }, 'role change requested');
