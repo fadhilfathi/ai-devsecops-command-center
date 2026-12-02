@@ -1,11 +1,10 @@
 /**
- * Dev-login auth client (S6-2).
+ * Auth client (credential login + dev-login fallback).
  *
- * `login(email)` hits auth-service's `POST /v1/auth/dev-login` (the only
- * entry point — auth-service's user repository is seed-only with no
- * password hashes, so there's no real credential login yet) and keeps
- * the access token in memory + `sessionStorage` (survives a reload,
- * cleared when the tab closes). `api.ts` sends it as `Authorization: Bearer`.
+ * `login(email, password)` posts to `/api/auth/login`, `devLogin(email)` posts
+ * to `/api/auth/dev-login`, and both store the access token in memory +
+ * `sessionStorage` (survives a reload, cleared when the tab closes). `api.ts`
+ * sends it as `Authorization: Bearer`.
  */
 import { useSyncExternalStore } from 'react';
 
@@ -44,19 +43,35 @@ export function getToken(): string | null {
   return token;
 }
 
-/** Log in via auth-service's dev-login endpoint. Throws on failure. */
-export async function login(email: string): Promise<void> {
-  const res = await fetch('/api/auth/dev-login', {
+async function authenticate(path: string, payload: Record<string, string>): Promise<void> {
+  const res = await fetch(`/api${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    throw new Error(`login failed: HTTP ${res.status}`);
+    let message = `login failed: HTTP ${res.status}`;
+    try {
+      const err = (await res.json()) as { message?: string };
+      if (err?.message) message = err.message;
+    } catch {
+      // ponytail: ignore non-JSON error bodies and keep HTTP status fallback
+    }
+    throw new Error(message);
   }
   const body = (await res.json()) as { accessToken: string };
   authRequired = false;
   setToken(body.accessToken);
+}
+
+/** Log in with email and password via auth-service. Throws on failure. */
+export async function login(email: string, password: string): Promise<void> {
+  return authenticate('/auth/login', { email, password });
+}
+
+/** Log in via auth-service's dev-login endpoint (dev only). Throws on failure. */
+export async function devLogin(email: string): Promise<void> {
+  return authenticate('/auth/dev-login', { email });
 }
 
 /** Clear the token — called explicitly (user-initiated logout). */

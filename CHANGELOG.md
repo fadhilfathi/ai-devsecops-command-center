@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Frontend credential login form**: updated `Login.tsx` and `auth.ts`
+  to sign in via `POST /api/auth/login` with email and password, while
+  retaining a `DEV`-only `devLogin` (`POST /api/auth/dev-login`) shortcut.
+
 - **CI failure diagnosis (`why-red`)**: added `.github/workflows/why-red.yml`
   to automatically diagnose failed `ci` workflow runs and publish a markdown
   summary using `fadhilfathi/why-red` (pinned to commit SHA for `v1.0.0`).
