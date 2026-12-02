@@ -8,29 +8,23 @@
 **Repository**: <https://github.com/fadhilfathi/ai-devsecops-command-center>
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
-[![Status: Pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](./CHANGELOG.md)
+[![Status: v1.0.0](https://img.shields.io/badge/status-v1.0.0-brightgreen)](./CHANGELOG.md)
 [![CI](https://github.com/fadhilfathi/ai-devsecops-command-center/actions/workflows/ci.yml/badge.svg)](./.github/workflows/ci.yml)
 [![CodeQL](https://github.com/fadhilfathi/ai-devsecops-command-center/actions/workflows/codeql.yml/badge.svg)](./.github/workflows/codeql.yml)
 [![e2e](https://github.com/fadhilfathi/ai-devsecops-command-center/actions/workflows/e2e.yml/badge.svg)](./.github/workflows/e2e.yml)
 [![Scorecard](https://img.shields.io/ossf-scorecard/?repository=fadhilfathi%2Fai-devsecops-command-center)](https://scorecard.dev/viewer/?uri=github.com/fadhilfathi/ai-devsecops-command-center)
 
-> **Status**: This repository is in **pre-alpha (Sprint 11 of 12)**. The
-> architecture is being defined and the skeletons are being built. Do not
-> run anything from `main` in production. See [`CHANGELOG.md`](./CHANGELOG.md)
-> for the current state.
+> **Status**: **v1.0.0** (Sprints 1–12 complete). See
+> [`CHANGELOG.md`](./CHANGELOG.md) for the full release history.
 
-**Sprint 10 just shipped**: `RemediationAgent` now proposes real
-finding-specific dependency-bump fixes (deterministic, per-ecosystem
-version comparison, shell-safe upgrade hints) instead of a hard-coded
-placeholder, security-service's SBOM analytics precompute components and
-dependency edges once at ingest instead of re-parsing every document per
-request, all 14 open Dependabot updates (GitHub Actions + the 3 Python
-agents) were applied by hand, and a repo-wide sweep of `ponytail:`
-markers fixed two reliability debts — a deleted/re-credentialed
-Kubernetes cluster is no longer served from `LiveProvider`'s client
-cache, and the Redis Streams event bus now reclaims and dead-letters
-stuck entries instead of retrying them forever. See
-[`docs/architecture/sprint-10/`](./docs/architecture/sprint-10/) and
+**v1.0.0**: All 12 planned sprints are complete. The platform ships
+`scrypt` credential-based authentication (ADR-0023) with frontend login
+and password rotation, strict tenant scoping across `auth-service`,
+fail-closed `AICC_CREDENTIAL_KEYS` keyring enforcement and at-rest PAT
+encryption in `integration-service`, dial-time IP pinning in
+`kubernetes-service`'s SSRF guard, Postgres persistence across core
+services, GitHub remediation PR/issue workflows, and a clean production
+dependency audit. See [`ROADMAP.md`](./ROADMAP.md) and
 [`CHANGELOG.md`](./CHANGELOG.md).
 
 ---

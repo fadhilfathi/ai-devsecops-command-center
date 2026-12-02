@@ -7,12 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Repository**: <https://github.com/fadhilfathi/ai-devsecops-command-center>
 
-> :construction: **Pre-alpha**: the public API is not stable. The first
-> 0.1.0 release will be tagged when the Sprint 1 milestone is complete.
-
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-03
+
+Sprints 11–12 and release hardening — credential authentication, tenant
+scoping, at-rest secret encryption, SSRF dial-time IP pinning, Postgres
+persistence for `security-service`, `auth-service`, `integration-service`,
+and `compliance-service`, and production dependency audit fixes.
+
 ### Security
+
+- **Production dependency audit & `PyJWT` alignment**: resolved critical
+  and high `pnpm audit --prod` advisories via dependency updates and
+  overrides, and aligned `PyJWT` to `2.15.1` in `dependency-intel` to
+  match `vuln-intel` (covering CVE-2026-101918).
 
 - **`auth-service` credential-based authentication (ADR-0023)**:
   added `node:crypto` `scrypt` password hashing and constant-time

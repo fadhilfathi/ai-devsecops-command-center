@@ -33,7 +33,7 @@ Status: **complete**.
 - Front-end visualisations (Security Score, Vuln Timeline,
   Risk Heatmap, Dependency Graph, SBOM Viewer).
 
-## Sprint 4 — Kubernetes & Infrastructure Intelligence (current)
+## Sprint 4 — Kubernetes & Infrastructure Intelligence
 
 Status: **complete** (2026-06-16).
 
@@ -508,7 +508,8 @@ persistent, and a table would be the wrong tool:
   Prometheus, or other services. Recomputing them is the point; a stale
   row would be worse than no row.
 
-Release 1.0 readiness beyond this sprint: real credential-based
-authentication (auth-service still has only password-less `dev-login`).
-Tenant scoping on `UserRepository` (`list`/`findById`/`findByEmail`/
-`setActive`) and `auth-service` user routes is **done**.
+Release 1.0 readiness: **complete for `v1.0.0`** — credential-based
+authentication (backend `scrypt` + frontend login + ADR-0023), tenant
+scoping on `UserRepository` and `auth-service` user routes, fail-closed
+keyring/SSRF hardening, and the production dependency sweep are all
+shipped.
