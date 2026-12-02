@@ -1,8 +1,31 @@
-import { test, expect } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 import { signAccessToken, AUTH_DEV_DEFAULT_SECRET } from '@aicc/shared';
+import { CryptoConfigError, generateKey } from '@aicc/shared/crypto';
 import { buildServer } from './index.js';
 
 const tokenOpts = { secret: AUTH_DEV_DEFAULT_SECRET, issuer: 'aicc', audience: 'aicc-api' };
+const TEST_CREDENTIAL_KEYS = `v1:${generateKey()}`;
+
+let prevCredentialKeys: string | undefined;
+let prevAllowPlaintext: string | undefined;
+let prevNodeEnv: string | undefined;
+
+beforeEach(() => {
+  prevCredentialKeys = process.env.AICC_CREDENTIAL_KEYS;
+  prevAllowPlaintext = process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+  prevNodeEnv = process.env.NODE_ENV;
+  process.env.AICC_CREDENTIAL_KEYS = TEST_CREDENTIAL_KEYS;
+  delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+});
+
+afterEach(() => {
+  if (prevCredentialKeys === undefined) delete process.env.AICC_CREDENTIAL_KEYS;
+  else process.env.AICC_CREDENTIAL_KEYS = prevCredentialKeys;
+  if (prevAllowPlaintext === undefined) delete process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS;
+  else process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = prevAllowPlaintext;
+  if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = prevNodeEnv;
+});
 
 test('GET /healthz returns ok', async () => {
   const server = await buildServer();
@@ -110,4 +133,23 @@ test('security headers: no ACAO on a cross-origin request, strict CSP present', 
   expect(res.headers['access-control-allow-origin']).toBeUndefined();
   expect(res.headers['content-security-policy']).toContain("default-src 'none'");
   await server.close();
+});
+
+test('buildServer fails closed when AICC_CREDENTIAL_KEYS is unset without opt-in', async () => {
+  delete process.env.AICC_CREDENTIAL_KEYS;
+  await expect(buildServer()).rejects.toThrow(CryptoConfigError);
+});
+
+test('buildServer fails closed in production when AICC_CREDENTIAL_KEYS is unset even with plaintext opt-in', async () => {
+  const prevJwt = process.env.AUTH_JWT_SECRET;
+  delete process.env.AICC_CREDENTIAL_KEYS;
+  process.env.NODE_ENV = 'production';
+  process.env.AUTH_JWT_SECRET = 'prod-test-jwt-secret-at-least-32-chars-long';
+  process.env.AICC_ALLOW_PLAINTEXT_CREDENTIALS = '1';
+  try {
+    await expect(buildServer()).rejects.toThrow(CryptoConfigError);
+  } finally {
+    if (prevJwt === undefined) delete process.env.AUTH_JWT_SECRET;
+    else process.env.AUTH_JWT_SECRET = prevJwt;
+  }
 });

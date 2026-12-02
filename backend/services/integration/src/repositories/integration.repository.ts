@@ -1,5 +1,30 @@
 import type { Integration, IntegrationProvider, UUID } from '@aicc/shared';
+import { encryptSecret, isEncryptedSecret, type Keyring } from '@aicc/shared/crypto';
 import type { Queryable } from '@aicc/shared/db';
+
+const CREDENTIAL_CONFIG_KEYS = ['token', 'pat'] as const;
+
+/**
+ * Encrypts non-empty `token` / `pat` string fields in an integration config
+ * using the active keyring, without double-encrypting values that are already
+ * ciphertext envelopes.
+ */
+export function encryptIntegrationConfig(
+  config: Record<string, unknown>,
+  keyring?: Keyring,
+): { config: Record<string, unknown>; changed: boolean } {
+  if (!keyring) return { config, changed: false };
+  let changed = false;
+  const next: Record<string, unknown> = { ...config };
+  for (const key of CREDENTIAL_CONFIG_KEYS) {
+    const value = next[key];
+    if (typeof value === 'string' && value.trim() !== '' && !isEncryptedSecret(value)) {
+      next[key] = encryptSecret(keyring, value);
+      changed = true;
+    }
+  }
+  return { config: changed ? next : config, changed };
+}
 
 export interface CreateIntegrationInput {
   tenantId: UUID;
@@ -28,7 +53,7 @@ function newId(): UUID {
   );
 }
 
-export function buildIntegrationRepository(): IntegrationRepository {
+export function buildIntegrationRepository(keyring?: Keyring): IntegrationRepository {
   const store = new Map<UUID, Integration>();
   return {
     async list(tenantId) {
@@ -41,12 +66,13 @@ export function buildIntegrationRepository(): IntegrationRepository {
     },
     async create(input) {
       const now = new Date().toISOString();
+      const { config } = encryptIntegrationConfig(input.config ?? {}, keyring);
       const integration: Integration = {
         id: newId(),
         tenantId: input.tenantId,
         provider: input.provider,
         name: input.name,
-        config: input.config ?? {},
+        config,
         enabled: input.enabled ?? true,
         createdAt: now,
         updatedAt: now,
@@ -104,7 +130,10 @@ function rowToIntegration(row: IntegrationRow): Integration {
   };
 }
 
-export function buildPgIntegrationRepository(db: Queryable): IntegrationRepository {
+export function buildPgIntegrationRepository(
+  db: Queryable,
+  keyring?: Keyring,
+): IntegrationRepository {
   return {
     async list(tenantId) {
       const { rows } = await db.query<IntegrationRow>(
@@ -122,6 +151,7 @@ export function buildPgIntegrationRepository(db: Queryable): IntegrationReposito
     },
     async create(input) {
       const id = newId();
+      const { config } = encryptIntegrationConfig(input.config ?? {}, keyring);
       const { rows } = await db.query<IntegrationRow>(
         `INSERT INTO integrations (id, tenant_id, provider, name, config, enabled)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -131,7 +161,7 @@ export function buildPgIntegrationRepository(db: Queryable): IntegrationReposito
           input.tenantId,
           input.provider,
           input.name,
-          JSON.stringify(input.config ?? {}),
+          JSON.stringify(config),
           input.enabled ?? true,
         ],
       );

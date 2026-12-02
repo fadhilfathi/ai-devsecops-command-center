@@ -5,7 +5,10 @@
  * ships with the compiled `dist/` output with no extra copy step — see
  * `@aicc/shared/db`'s `migrate()`.
  */
-import type { Migration } from '@aicc/shared/db';
+import type { Logger } from '@aicc/shared';
+import type { Keyring } from '@aicc/shared/crypto';
+import type { Migration, Queryable } from '@aicc/shared/db';
+import { encryptIntegrationConfig } from '../repositories/integration.repository.js';
 
 export const MIGRATIONS: Migration[] = [
   {
@@ -41,3 +44,40 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
 ];
+
+interface IntegrationConfigRow {
+  id: string;
+  config: Record<string, unknown> | string;
+}
+
+/**
+ * One-shot, idempotent encryption of any legacy `integrations` rows still
+ * holding plaintext `config.token` / `config.pat` values. Safe to call on
+ * every boot: already-encrypted `v1.*` envelopes are skipped without
+ * double-encryption.
+ */
+export async function migrateIntegrationCredentials(
+  db: Queryable,
+  keyring: Keyring,
+  logger: Logger,
+): Promise<void> {
+  const { rows } = await db.query<IntegrationConfigRow>(
+    `SELECT id, config FROM integrations
+     WHERE config->>'token' IS NOT NULL OR config->>'pat' IS NOT NULL`,
+  );
+  let migrated = 0;
+  for (const row of rows) {
+    const rawConfig: Record<string, unknown> =
+      typeof row.config === 'string' ? JSON.parse(row.config) : row.config;
+    const { config, changed } = encryptIntegrationConfig(rawConfig, keyring);
+    if (!changed) continue;
+    await db.query(`UPDATE integrations SET config = $2::jsonb, updated_at = now() WHERE id = $1`, [
+      row.id,
+      JSON.stringify(config),
+    ]);
+    migrated++;
+  }
+  if (migrated > 0) {
+    logger.info({ migrated }, 'integration-service: re-encrypted integration credentials at rest');
+  }
+}

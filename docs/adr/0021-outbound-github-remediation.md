@@ -36,22 +36,20 @@ issue or PR in the tenant's repo" writes.
   this is ever hosted; this ADR is the local-first implementation.
 
 - **Where the credential lives and how it is protected at rest**: the
-  tenant's `integrations` row, `config.token`/`config.pat`. At use time
-  `resolveToken` (`routes/integrations.ts`) runs it through
-  `@aicc/shared/crypto`'s `decryptSecret(parseKeyring(AICC_CREDENTIAL_KEYS),
-raw, { allowPlaintext: true })` — the same AES-256-GCM envelope
-  ciphertext format (`v1.<keyId>.<iv>.<tag>.<ct>`, key id as AAD) and
-  keyring/rotation procedure as the cluster credentials in
-  [ADR 0016](./0016-credential-encryption-at-rest.md). A stored value
-  encrypted with `encryptSecret` under the `AICC_CREDENTIAL_KEYS` keyring
-  is encrypted at rest and decrypted only for the outbound call;
-  plaintext is passed through unchanged when no keyring is configured or
-  the value is not ciphertext (the same dev/test tolerance as
-  kubernetes-service's legacy plain columns). **Note:** the create path
-  stores `config` exactly as supplied — there is no encrypt-on-write on
-  `POST /v1/integrations` yet (unlike `cluster.repository.ts`), so
-  storing the token as ciphertext is done before storage. Encrypting on
-  write is a follow-up.
+  tenant's `integrations` row, `config.token`/`config.pat`. At boot
+  `integration-service` loads the keyring via `@aicc/shared/crypto`'s
+  fail-closed `loadCredentialKeyring` (same policy as
+  [ADR 0016](./0016-credential-encryption-at-rest.md): malformed
+  `AICC_CREDENTIAL_KEYS` always fails boot, and unset requires
+  `NODE_ENV !== 'production'` plus `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1`).
+  When a keyring is active, `integration.repository.ts` encrypts
+  non-empty `config.token`/`config.pat` on write with `encryptSecret`
+  (skipping already-encrypted `v1.*` envelopes via `isEncryptedSecret`),
+  and `migrateIntegrationCredentials` runs at boot on Postgres to
+  encrypt any legacy plaintext rows idempotently. At use time
+  `resolveToken` (`routes/integrations.ts`) decrypts strictly with
+  `allowPlaintext: false` when a keyring is active and rejects plaintext
+  in `production` unconditionally.
 
 - **Issue vs pull request** (`selectRemediationTarget`, pure and
   unit-pinned): a pull request is attempted **only** when the proposal

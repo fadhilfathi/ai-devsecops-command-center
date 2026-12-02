@@ -4,6 +4,7 @@ import {
   decryptSecret,
   encryptSecret,
   generateKey,
+  isEncryptedSecret,
   loadCredentialKeyring,
   parseKeyring,
   CryptoConfigError,
@@ -92,6 +93,15 @@ describe('encryptSecret / decryptSecret', () => {
     const kr = parseKeyring(`v1:${KEY_A}`);
     expect(() => decryptSecret(kr, 'plain-old-token')).toThrow(DecryptError);
     expect(decryptSecret(kr, 'plain-old-token', { allowPlaintext: true })).toBe('plain-old-token');
+  });
+
+  it('isEncryptedSecret distinguishes envelopes from plaintext', () => {
+    const kr = parseKeyring(`v1:${KEY_A}`);
+    const ct = encryptSecret(kr, 'ghp_test');
+    expect(isEncryptedSecret(ct)).toBe(true);
+    expect(isEncryptedSecret('ghp_test')).toBe(false);
+    expect(isEncryptedSecret('v1.k1.short.tag.ct')).toBe(false);
+    expect(isEncryptedSecret('v2.k1.a.b.c')).toBe(false);
   });
 });
 

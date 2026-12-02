@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`integration-service` PAT encryption at rest & boot keyring enforcement**:
+  `integration-service` now enforces `loadCredentialKeyring` at boot
+  (fail-closed in every environment, matching `kubernetes-service`),
+  encrypts `config.token`/`config.pat` on write via `encryptSecret`
+  without double-encrypting existing `v1.*` envelopes (`isEncryptedSecret`
+  in `@aicc/shared/crypto`), runs an idempotent startup migration
+  (`migrateIntegrationCredentials`) to encrypt legacy plaintext rows in
+  Postgres, and decrypts strictly (`allowPlaintext: false`) in
+  `resolveToken` while rejecting plaintext in `production`. Updated
+  ADR-0021.
+
 - **Fail-closed credential keyring (`AICC_CREDENTIAL_KEYS`)**: moved
   `loadCredentialKeyring` into `@aicc/shared/crypto` and made it
   fail-closed in every environment. Malformed `AICC_CREDENTIAL_KEYS`

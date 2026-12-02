@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { AUTH_DEV_DEFAULT_SECRET, EcosystemSchema, signAccessToken } from '@aicc/shared';
+import { generateKey } from '@aicc/shared/crypto';
 import { buildServer } from '../index.js';
 import {
   renderRemediationBody,
@@ -110,7 +111,13 @@ function stubFetch(respond: (url: string) => Response): FetchStub {
   };
 }
 
+const TEST_CREDENTIAL_KEYS = `v1:${generateKey()}`;
+
 const restored: Array<() => void> = [];
+beforeEach(() => {
+  trackEnv('AICC_CREDENTIAL_KEYS', TEST_CREDENTIAL_KEYS);
+  trackEnv('AICC_ALLOW_PLAINTEXT_CREDENTIALS', undefined);
+});
 afterEach(() => {
   while (restored.length > 0) restored.pop()!();
 });
@@ -169,7 +176,6 @@ async function withServer(fn: (server: FastifyInstance) => Promise<void>): Promi
 }
 
 test('dryRun returns without a single outbound fetch call', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(() => {
     throw new Error('fetch must not be called for a dry run');
   });
@@ -192,7 +198,6 @@ test('dryRun returns without a single outbound fetch call', async () => {
 });
 
 test('an integration id from another tenant is 404', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -208,7 +213,6 @@ test('an integration id from another tenant is 404', async () => {
 });
 
 test('a non-github integration is 409', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'gitlab', {
       owner: 'acme',
@@ -223,7 +227,6 @@ test('a non-github integration is 409', async () => {
 });
 
 test('a github integration without a token is 422', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -239,7 +242,6 @@ test('a github integration without a token is 422', async () => {
 });
 
 test('a GitHub 500 becomes a generic 502 with no upstream body text', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(
     () => new Response('upstream-secret-detail', { status: 500, headers: { 'x-oops': '1' } }),
   );
@@ -259,7 +261,6 @@ test('a GitHub 500 becomes a generic 502 with no upstream body text', async () =
 });
 
 test('a clean proposal without a #branch opens an issue', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(
     () =>
       new Response(
@@ -293,7 +294,6 @@ test('a clean proposal without a #branch opens an issue', async () => {
 });
 
 test('a clean proposal with a #branch suffix opens a pull request', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(
     () =>
       new Response(
@@ -321,7 +321,6 @@ test('a clean proposal with a #branch suffix opens a pull request', async () => 
 });
 
 test('a context.repo naming a different owner/repo is 422 and never reaches GitHub', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(() => {
     throw new Error('fetch must not be called for a mismatched remediation target');
   });
@@ -343,7 +342,6 @@ test('a context.repo naming a different owner/repo is 422 and never reaches GitH
 });
 
 test('a context.repo with a foreign repo and no #branch is 422 too — nothing is silently ignored', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(() => {
     throw new Error('fetch must not be called for a mismatched remediation target');
   });
@@ -377,7 +375,6 @@ test('the shared ecosystem enum matches the remediation wire contract', () => {
 // carries a role claim, so a real tenant member (e.g. security_analyst) is
 // rejected before anything reaches GitHub.
 test('a security_analyst token is 403 on remediation and never reaches GitHub; platform_admin still gets through', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(
     () =>
       new Response(
@@ -431,7 +428,6 @@ test('a security_analyst token is 403 on remediation and never reaches GitHub; p
 // one call site is caught.
 
 test('config.token is redacted in the list response and the secret never appears in the body', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -453,7 +449,6 @@ test('config.token is redacted in the list response and the secret never appears
 });
 
 test('config.token is redacted in the single-integration response', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -470,11 +465,11 @@ test('config.token is redacted in the single-integration response', async () => 
     expect(res.json().integration.config.owner).toBe('acme');
     expect(res.json().integration.config.repo).toBe('widgets');
     expect(res.body).not.toContain('ghp_supersecret');
+    expect(res.body).not.toContain('v1.');
   });
 });
 
 test('config.token is redacted in the 201 create response', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const res = await server.inject({
       method: 'POST',
@@ -491,11 +486,11 @@ test('config.token is redacted in the 201 create response', async () => {
     expect(res.json().integration.config.owner).toBe('acme');
     expect(res.json().integration.config.repo).toBe('widgets');
     expect(res.body).not.toContain('ghp_supersecret');
+    expect(res.body).not.toContain('v1.');
   });
 });
 
 test('config.token is redacted in the enabled-patch response', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -513,11 +508,11 @@ test('config.token is redacted in the enabled-patch response', async () => {
     expect(res.json().integration.config.owner).toBe('acme');
     expect(res.json().integration.config.repo).toBe('widgets');
     expect(res.body).not.toContain('ghp_supersecret');
+    expect(res.body).not.toContain('v1.');
   });
 });
 
 test('config.pat and api-key-style keys are redacted case-insensitively, not just token', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   await withServer(async (server) => {
     const id = await createIntegration(server, 'tenant-a', 'github', {
       owner: 'acme',
@@ -556,7 +551,6 @@ test('config.pat and api-key-style keys are redacted case-insensitively, not jus
 // end the fence and inject arbitrary markdown into the tenant's repository.
 
 test('a manifestHint containing a code fence is 400 and never reaches GitHub', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(() => {
     throw new Error('fetch must not be called for a fenced manifestHint');
   });
@@ -577,7 +571,6 @@ test('a manifestHint containing a code fence is 400 and never reaches GitHub', a
 });
 
 test('a manifestHint longer than 2000 characters is 400 and never reaches GitHub', async () => {
-  trackEnv('AICC_CREDENTIAL_KEYS', undefined);
   const stub = stubFetch(() => {
     throw new Error('fetch must not be called for an oversized manifestHint');
   });

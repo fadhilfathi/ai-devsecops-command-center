@@ -19,6 +19,7 @@ import {
   type EventBus,
   type Logger,
 } from '@aicc/shared';
+import { loadCredentialKeyring } from '@aicc/shared/crypto';
 import { createPool, migrate } from '@aicc/shared/db';
 
 import { buildHealthRoutes } from './routes/health.js';
@@ -30,7 +31,7 @@ import {
 } from './repositories/integration.repository.js';
 import { seedDemoData } from './seed.js';
 import { buildSyncRepository, buildPgSyncRepository } from './repositories/sync.repository.js';
-import { MIGRATIONS } from './db/migrations.js';
+import { MIGRATIONS, migrateIntegrationCredentials } from './db/migrations.js';
 import { buildProviderRegistry } from './providers/registry.js';
 
 const SERVICE_NAME = 'integration-service';
@@ -48,12 +49,19 @@ export async function buildServer(
   const logger =
     deps?.logger ?? createLogger({ service: cfg.name, version: cfg.version, level: cfg.logLevel });
   const bus = deps?.bus ?? createEventBus({ ...cfg.eventBus, serviceName: SERVICE_NAME, logger });
+  const credentialKeyring = loadCredentialKeyring(cfg.environment, logger);
+
   const db = cfg.databaseUrl ? createPool(cfg.databaseUrl) : undefined;
   if (db) {
     await migrate(db, MIGRATIONS);
+    if (credentialKeyring) {
+      await migrateIntegrationCredentials(db, credentialKeyring, logger);
+    }
   }
 
-  const integrations = db ? buildPgIntegrationRepository(db) : buildIntegrationRepository();
+  const integrations = db
+    ? buildPgIntegrationRepository(db, credentialKeyring)
+    : buildIntegrationRepository(credentialKeyring);
   const syncs = db ? buildPgSyncRepository(db) : buildSyncRepository();
   const providers = buildProviderRegistry({ bus, logger, syncs });
 
@@ -82,7 +90,15 @@ export async function buildServer(
   server.addHook('onRequest', buildAuthHook({ ...cfg.auth, logger }));
 
   await server.register(buildHealthRoutes, { logger, cfg, providers, bus });
-  await server.register(buildIntegrationRoutes, { logger, integrations, providers, syncs, bus });
+  await server.register(buildIntegrationRoutes, {
+    logger,
+    integrations,
+    providers,
+    syncs,
+    bus,
+    credentialKeyring,
+    environment: cfg.environment,
+  });
   await server.register(buildWebhookRoutes, { logger, providers, integrations, syncs, bus });
 
   server.setErrorHandler<FastifyError>((err, _req, reply) => {

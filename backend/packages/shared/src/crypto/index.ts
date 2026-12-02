@@ -81,6 +81,14 @@ export function createCipherKeyring(opts: {
   return { activeKeyId: opts.activeKeyId, keys };
 }
 
+export function isEncryptedSecret(value: string): boolean {
+  const parts = value.split('.');
+  if (parts.length !== 5 || parts[0] !== FORMAT_VERSION) return false;
+  const [, keyId, ivB64, tagB64, ctB64] = parts;
+  if (!keyId || !ivB64 || !tagB64 || !ctB64) return false;
+  return Buffer.from(ivB64, 'base64').length === IV_BYTES;
+}
+
 export function encryptSecret(keyring: Keyring, plaintext: string): string {
   const keyId = keyring.activeKeyId;
   const key = keyring.keys.get(keyId);
