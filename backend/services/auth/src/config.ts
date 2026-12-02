@@ -17,6 +17,7 @@ const EnvSchema = z.object({
   JWT_REFRESH_TTL: z.string().default('7d'),
   DATABASE_URL: z.string().url().optional(),
   EVENT_BUS_NATS_URL: z.string().optional(),
+  AUTH_BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
 });
 
 export type AuthEnv = z.infer<typeof EnvSchema>;

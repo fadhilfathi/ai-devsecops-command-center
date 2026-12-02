@@ -19,6 +19,13 @@ import {
 } from '@aicc/shared';
 import type { UserRepository } from '../services/user.repository.js';
 import type { TokenService } from '../services/token.service.js';
+import {
+  getDummyPasswordHash,
+  hashPassword,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  verifyPassword,
+} from '../services/password.service.js';
 
 interface Deps {
   logger: Logger;
@@ -33,10 +40,23 @@ const LoginSchema = z.object({
   email: z.string().email(),
 });
 
+const PasswordSchema = z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH);
+
+const CredentialLoginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1).max(MAX_PASSWORD_LENGTH),
+});
+
+const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH).optional(),
+  newPassword: PasswordSchema,
+});
+
 const CreateUserSchema = z.object({
   email: z.string().email(),
   displayName: z.string().min(1).max(120),
   role: z.enum(['platform_admin', 'security_analyst', 'compliance_officer', 'developer', 'viewer']),
+  password: PasswordSchema.optional(),
 });
 
 function requireTenant(tenantId: string | undefined, reply: FastifyReply): string | undefined {
@@ -50,7 +70,42 @@ function requireTenant(tenantId: string | undefined, reply: FastifyReply): strin
 export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyInstance, opts) => {
   const { logger, users, tokens, bus, environment } = opts;
 
-  // POST /v1/auth/dev-login  — no credential store exists yet, so this is
+  // POST /v1/auth/login — credential login, always registered including production.
+  server.post(
+    '/v1/auth/login',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const body = CredentialLoginSchema.parse(req.body);
+      const cred = await users.findCredentialByEmail(body.email);
+      const valid = await verifyPassword(
+        body.password,
+        cred?.passwordHash ?? (await getDummyPasswordHash()),
+      );
+      if (!cred || !cred.passwordHash || !valid || !cred.user.active) {
+        throw new UnauthorizedError('Invalid credentials');
+      }
+
+      const pair = await tokens.issue({
+        sub: cred.user.id,
+        email: cred.user.email,
+        role: cred.user.role,
+        tenantId: cred.user.tenantId,
+      });
+
+      await bus.publish({
+        type: EventTypes.AUTH_USER_LOGGED_IN,
+        version: 1,
+        source: 'auth-service',
+        tenantId: cred.user.tenantId,
+        severity: 'info',
+        data: { userId: cred.user.id, email: cred.user.email, method: 'password' },
+      });
+
+      reply.code(200).send({ user: cred.user, ...pair });
+    },
+  );
+
+  // POST /v1/auth/dev-login  — password-less dev login. Never registered in production;
   // the only login path (sprint 1). Never registered in production; the
   // token's tenant always comes from the seeded user record, never the
   // client.
@@ -115,6 +170,35 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
     return { ok: true };
   });
 
+  // POST /v1/auth/password
+  server.post(
+    '/v1/auth/password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      if (!req.userId) throw new UnauthorizedError();
+      const tenantId = requireTenant(req.tenantId, reply);
+      if (!tenantId) return;
+
+      const body = ChangePasswordSchema.parse(req.body);
+      const user = await users.findById(tenantId, req.userId);
+      if (!user) throw new NotFoundError('User', req.userId);
+
+      const cred = await users.findCredentialByEmail(user.email);
+      if (cred?.passwordHash) {
+        if (
+          !body.currentPassword ||
+          !(await verifyPassword(body.currentPassword, cred.passwordHash))
+        ) {
+          throw new UnauthorizedError('Invalid current password');
+        }
+      }
+
+      const newHash = await hashPassword(body.newPassword);
+      await users.setPasswordHash(tenantId, user.id, newHash);
+      return { ok: true };
+    },
+  );
+
   // GET /v1/auth/me
   server.get('/v1/auth/me', async (req, reply) => {
     if (!req.userId) throw new UnauthorizedError();
@@ -137,8 +221,9 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
   server.post('/v1/users', async (req, reply) => {
     const tenantId = requireTenant(req.tenantId, reply);
     if (!tenantId) return;
-    const body = CreateUserSchema.parse(req.body);
-    const user = await users.create({ ...body, tenantId });
+    const { password, ...userFields } = CreateUserSchema.parse(req.body);
+    const passwordHash = password ? await hashPassword(password) : undefined;
+    const user = await users.create({ ...userFields, tenantId, passwordHash });
     reply.code(201).send({ user });
   });
 

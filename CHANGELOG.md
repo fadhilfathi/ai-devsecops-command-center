@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`auth-service` credential-based authentication (ADR-0023)**:
+  added `node:crypto` `scrypt` password hashing and constant-time
+  verification (`password.service.ts`), `002_user_passwords` migration
+  adding `users.password_hash`, separate credential lookups in
+  `UserRepository` (`findCredentialByEmail`, tenant-scoped
+  `setPasswordHash`), `POST /v1/auth/login` (always registered,
+  rate-limited 10/min), optional `password` on `POST /v1/users`,
+  authenticated `POST /v1/auth/password`, and fail-closed
+  `AUTH_BOOTSTRAP_ADMIN_PASSWORD` seeding for `admin@aicc.local`. Fixed
+  `TokenService.rotateRefresh` to store `AccessTokenPayload` directly
+  and enforce `expiresAt` without unsafe type casts.
+
 - **`auth-service` tenant-scoped `UserRepository` and user routes**:
   scoped `UserRepository` (`list`, `findById`, `findByEmail`, `setActive`)
   by `tenantId` in both in-memory and Postgres implementations, and added
