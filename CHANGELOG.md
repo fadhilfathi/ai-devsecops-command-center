@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CI failure diagnosis (`why-red`)**: added `.github/workflows/why-red.yml`
+  to automatically diagnose failed `ci` workflow runs and publish a markdown
+  summary using `fadhilfathi/why-red` (pinned to commit SHA for `v1.0.0`).
+
 - **S12-1**: repository release readiness, applied rather than
   documented. Branch protection on `main`: `Lint & Type-check` must pass
   before anything merges, force-pushes and branch deletion are blocked,
