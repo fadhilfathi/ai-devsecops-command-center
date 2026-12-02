@@ -299,7 +299,7 @@ describe('api auth integration', () => {
     const { api } = await import('./api');
     const { login, getToken } = await import('./auth');
 
-    await login('admin@aicc.local');
+    await login('admin@aicc.local', 'password');
     expect(getToken()).toBe('tok-1');
 
     await api.assets();
