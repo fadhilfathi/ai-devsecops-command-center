@@ -147,6 +147,36 @@ describe.each([
       await repo.setActive(TENANT_A, '99999999-9999-4999-8999-999999999999', false),
     ).toBeUndefined();
   });
+
+  it('stores and updates password hashes without exposing them on User objects', async () => {
+    const repo = await build();
+    const created = await repo.create({
+      email: 'cred@aicc.local',
+      displayName: 'Cred User',
+      role: 'security_analyst',
+      tenantId: TENANT_A,
+      passwordHash: 'scrypt$16384$8$1$aa$bb',
+    });
+
+    expect((created as unknown as Record<string, unknown>).passwordHash).toBeUndefined();
+    expect((created as unknown as Record<string, unknown>).password_hash).toBeUndefined();
+
+    const cred = await repo.findCredentialByEmail('cred@aicc.local');
+    expect(cred?.user.id).toBe(created.id);
+    expect(cred?.passwordHash).toBe('scrypt$16384$8$1$aa$bb');
+
+    // Cross-tenant setPasswordHash must fail and leave the hash unchanged.
+    expect(await repo.setPasswordHash(TENANT_B, created.id, 'scrypt$16384$8$1$cc$dd')).toBe(false);
+    expect((await repo.findCredentialByEmail('cred@aicc.local'))?.passwordHash).toBe(
+      'scrypt$16384$8$1$aa$bb',
+    );
+
+    // Same-tenant setPasswordHash updates the stored hash.
+    expect(await repo.setPasswordHash(TENANT_A, created.id, 'scrypt$16384$8$1$cc$dd')).toBe(true);
+    expect((await repo.findCredentialByEmail('cred@aicc.local'))?.passwordHash).toBe(
+      'scrypt$16384$8$1$cc$dd',
+    );
+  });
 });
 
 describe('postgres schema constraints', () => {

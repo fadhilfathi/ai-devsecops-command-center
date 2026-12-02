@@ -22,8 +22,13 @@ import {
   type UserRepository,
 } from './services/user.repository.js';
 import { buildTokenService } from './services/token.service.js';
+import {
+  hashPassword,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from './services/password.service.js';
 import { createPool, migrate } from '@aicc/shared/db';
-import { MIGRATIONS } from './db/migrations.js';
+import { MIGRATIONS, SEED_PLATFORM_ADMIN_EMAIL } from './db/migrations.js';
 
 const SERVICE_NAME = 'auth-service';
 const SERVICE_VERSION = '0.1.0';
@@ -32,12 +37,24 @@ export interface AuthServiceDeps {
   bus: EventBus;
   users: UserRepository;
   tokens: ReturnType<typeof buildTokenService>;
+  bootstrapAdminPassword?: string;
 }
 
 export async function buildServer(deps?: Partial<AuthServiceDeps>): Promise<FastifyInstance> {
   const env = loadEnv();
   const cfg = loadServiceConfig(SERVICE_NAME, SERVICE_VERSION);
   const logger = createLogger({ service: cfg.name, version: cfg.version, level: cfg.logLevel });
+
+  const bootstrapAdminPassword = deps?.bootstrapAdminPassword ?? env.AUTH_BOOTSTRAP_ADMIN_PASSWORD;
+  if (
+    bootstrapAdminPassword &&
+    (bootstrapAdminPassword.length < MIN_PASSWORD_LENGTH ||
+      bootstrapAdminPassword.length > MAX_PASSWORD_LENGTH)
+  ) {
+    throw new Error(
+      `AUTH_BOOTSTRAP_ADMIN_PASSWORD must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters`,
+    );
+  }
 
   const bus = deps?.bus ?? createEventBus({ ...cfg.eventBus, serviceName: SERVICE_NAME, logger });
 
@@ -47,6 +64,14 @@ export async function buildServer(deps?: Partial<AuthServiceDeps>): Promise<Fast
   }
 
   const users = deps?.users ?? (db ? buildPgUserRepository(db) : buildUserRepository());
+  if (bootstrapAdminPassword) {
+    const cred = await users.findCredentialByEmail(SEED_PLATFORM_ADMIN_EMAIL);
+    if (cred && !cred.passwordHash) {
+      const hash = await hashPassword(bootstrapAdminPassword);
+      await users.setPasswordHash(cred.user.tenantId, cred.user.id, hash);
+      logger.info('bootstrapped initial password for platform admin');
+    }
+  }
   const tokens =
     deps?.tokens ??
     buildTokenService({
@@ -72,13 +97,13 @@ export async function buildServer(deps?: Partial<AuthServiceDeps>): Promise<Fast
   server.decorateRequest('tenantId', '');
   server.decorateRequest('userId', '');
 
-  // dev-login and refresh are how a client gets a token in the first
+  // login, dev-login, and refresh are how a client gets a token in the first
   // place, so they can't require one.
   server.addHook(
     'onRequest',
     buildAuthHook({
       ...cfg.auth,
-      optionalPaths: ['/v1/auth/dev-login', '/v1/auth/refresh'],
+      optionalPaths: ['/v1/auth/login', '/v1/auth/dev-login', '/v1/auth/refresh'],
       logger,
     }),
   );

@@ -46,4 +46,8 @@ export const MIGRATIONS: Migration[] = [
       ON CONFLICT (id) DO NOTHING;
     `,
   },
+  {
+    name: '002_user_passwords',
+    sql: 'ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;',
+  },
 ];

@@ -77,7 +77,10 @@ export function buildTokenService(deps: TokenServiceDeps): TokenService {
   const accessSec = parseTtl(deps.accessTtl);
   const refreshSec = parseTtl(deps.refreshTtl);
   // In-memory store of valid refresh-token JTIs. Sprint 2: Redis.
-  const refreshStore = new Map<string, { sub: UUID; expiresAt: number }>();
+  const refreshStore = new Map<
+    string,
+    { sub: UUID; expiresAt: number; payload: AccessTokenPayload }
+  >();
 
   function signJwt<T>(payload: T, ttlSec: number): string {
     const now = Math.floor(Date.now() / 1000);
@@ -122,7 +125,11 @@ export function buildTokenService(deps: TokenServiceDeps): TokenService {
       const jti = randomBytes(16).toString('hex');
       const refreshPayload: RefreshTokenPayload = { sub: payload.sub, jti };
       const refreshToken = signJwt<RefreshTokenPayload>(refreshPayload, refreshSec);
-      refreshStore.set(jti, { sub: payload.sub, expiresAt: Date.now() + refreshSec * 1000 });
+      refreshStore.set(jti, {
+        sub: payload.sub,
+        expiresAt: Date.now() + refreshSec * 1000,
+        payload,
+      });
       return {
         accessToken,
         refreshToken,
@@ -141,13 +148,10 @@ export function buildTokenService(deps: TokenServiceDeps): TokenService {
         return undefined;
       }
       const stored = refreshStore.get(decoded.jti);
-      if (!stored || stored.sub !== decoded.sub) return undefined;
+      if (!stored || stored.sub !== decoded.sub || stored.expiresAt < Date.now()) return undefined;
       // One-time use: revoke the old refresh token.
       refreshStore.delete(decoded.jti);
-      // We need the original access payload to re-issue — Sprint 1 stores it next to the refresh.
-      const full = stored as typeof stored & { payload?: AccessTokenPayload };
-      if (!full.payload) return undefined;
-      return this.issue(full.payload);
+      return this.issue(stored.payload);
     },
   };
 }

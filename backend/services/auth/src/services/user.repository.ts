@@ -15,6 +15,12 @@ export interface CreateUserInput {
   displayName: string;
   role: UserRole;
   tenantId: UUID;
+  passwordHash?: string;
+}
+
+export interface UserCredentialRecord {
+  user: User;
+  passwordHash: string | null;
 }
 
 export interface UserRepository {
@@ -23,8 +29,11 @@ export interface UserRepository {
   findByEmail(tenantId: UUID, email: string): Promise<User | undefined>;
   /** Unscoped lookup used ONLY by unauthenticated dev-login (ADR-0013). */
   findByEmailForLogin(email: string): Promise<User | undefined>;
+  /** Unscoped lookup used ONLY by `/v1/auth/login` and admin bootstrap (ADR-0023). */
+  findCredentialByEmail(email: string): Promise<UserCredentialRecord | undefined>;
   create(input: CreateUserInput): Promise<User>;
   setActive(tenantId: UUID, id: UUID, active: boolean): Promise<User | undefined>;
+  setPasswordHash(tenantId: UUID, id: UUID, passwordHash: string): Promise<boolean>;
 }
 
 function newId(): UUID {
@@ -40,6 +49,8 @@ function newId(): UUID {
 export function buildUserRepository(): UserRepository {
   const now = () => new Date().toISOString();
   const users = new Map<UUID, User>();
+  // Stored separately so public `User` objects never carry `passwordHash`.
+  const passwordHashes = new Map<UUID, string>();
 
   // Seed a platform admin for local development.
   const seedId = '00000000-0000-4000-8000-000000000001';
@@ -72,11 +83,21 @@ export function buildUserRepository(): UserRepository {
       for (const u of users.values()) if (u.email === email) return u;
       return undefined;
     },
+    async findCredentialByEmail(email) {
+      for (const u of users.values()) {
+        if (u.email === email) {
+          return { user: u, passwordHash: passwordHashes.get(u.id) ?? null };
+        }
+      }
+      return undefined;
+    },
     async create(input) {
       const id = newId();
       const ts = now();
-      const user: User = { id, ...input, active: true, createdAt: ts, updatedAt: ts };
+      const { passwordHash, ...userFields } = input;
+      const user: User = { id, ...userFields, active: true, createdAt: ts, updatedAt: ts };
       users.set(id, user);
+      if (passwordHash !== undefined) passwordHashes.set(id, passwordHash);
       return user;
     },
     async setActive(tenantId, id, active) {
@@ -85,6 +106,13 @@ export function buildUserRepository(): UserRepository {
       const updated: User = { ...u, active, updatedAt: now() };
       users.set(id, updated);
       return updated;
+    },
+    async setPasswordHash(tenantId, id, passwordHash) {
+      const u = users.get(id);
+      if (!u || u.tenantId !== tenantId) return false;
+      passwordHashes.set(id, passwordHash);
+      users.set(id, { ...u, updatedAt: now() });
+      return true;
     },
   };
 }
@@ -96,6 +124,7 @@ interface UserRow {
   display_name: string;
   role: UserRole;
   active: boolean;
+  password_hash: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -140,12 +169,24 @@ export function buildPgUserRepository(db: Queryable): UserRepository {
       const { rows } = await db.query<UserRow>('SELECT * FROM users WHERE email = $1', [email]);
       return rows[0] ? rowToUser(rows[0]) : undefined;
     },
+    async findCredentialByEmail(email) {
+      const { rows } = await db.query<UserRow>('SELECT * FROM users WHERE email = $1', [email]);
+      const row = rows[0];
+      return row ? { user: rowToUser(row), passwordHash: row.password_hash } : undefined;
+    },
     async create(input) {
       const { rows } = await db.query<UserRow>(
-        `INSERT INTO users (id, tenant_id, email, display_name, role, active)
-         VALUES ($1, $2, $3, $4, $5, true)
+        `INSERT INTO users (id, tenant_id, email, display_name, role, active, password_hash)
+         VALUES ($1, $2, $3, $4, $5, true, $6)
          RETURNING *`,
-        [newId(), input.tenantId, input.email, input.displayName, input.role],
+        [
+          newId(),
+          input.tenantId,
+          input.email,
+          input.displayName,
+          input.role,
+          input.passwordHash ?? null,
+        ],
       );
       return rowToUser(rows[0]!);
     },
@@ -155,6 +196,13 @@ export function buildPgUserRepository(db: Queryable): UserRepository {
         [id, tenantId, active],
       );
       return rows[0] ? rowToUser(rows[0]) : undefined;
+    },
+    async setPasswordHash(tenantId, id, passwordHash) {
+      const { rows } = await db.query<{ id: UUID }>(
+        'UPDATE users SET password_hash = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING id',
+        [id, tenantId, passwordHash],
+      );
+      return rows.length > 0;
     },
   };
 }
