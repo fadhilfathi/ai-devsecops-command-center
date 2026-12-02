@@ -1,7 +1,7 @@
 # CLAUDE.md — AI-DevSecOps Command Center (AICC)
 
 Monorepo: pnpm workspaces. Fastify/TypeScript backend services, Vite/React frontend, Python security agents.
-Status: pre-alpha, Sprint 11 of 12. See `ROADMAP.md`, `CHANGELOG.md`, `docs/architecture/`.
+Status: v1.0.0 (Sprints 1–12 complete). See `ROADMAP.md`, `CHANGELOG.md`, `docs/architecture/`.
 
 ## Hard rules
 
@@ -46,7 +46,7 @@ python scripts/verify_compile.py
 make up / make down                    # docker-compose stack
 ```
 
-Known gaps (as of 2026-09-21): Verify `pnpm -r build` and `pnpm -r test` pass before trusting any change.
+Release notes (`v1.0.0`): `main` is branch-protected (`Lint & Type-check` required, PR-only merges). Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm audit --prod --audit-level=high` before opening a release PR.
 
 ## Conventions
 
