@@ -1,12 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
+import type { Logger } from '@aicc/shared';
+import {
+  decryptSecret,
+  encryptSecret,
+  generateKey,
+  isEncryptedSecret,
+  parseKeyring,
+} from '@aicc/shared/crypto';
 import { migrate, type Queryable } from '@aicc/shared/db';
 import {
   buildIntegrationRepository,
   buildPgIntegrationRepository,
   type IntegrationRepository,
 } from './integration.repository.js';
-import { MIGRATIONS } from '../db/migrations.js';
+import { MIGRATIONS, migrateIntegrationCredentials } from '../db/migrations.js';
 
 async function newPglite(): Promise<Queryable> {
   const db = new PGlite() as unknown as Queryable;
@@ -125,5 +133,93 @@ describe.each([
     const second = await repo.create({ tenantId: tenantA, provider: 'github', name: 'second' });
     const list = await repo.list(tenantA);
     expect(list.map((i) => i.id)).toEqual([first.id, second.id]);
+  });
+});
+
+describe('integration credential encryption at rest', () => {
+  const tenantA = '11111111-1111-1111-1111-111111111111';
+  const keyring = parseKeyring(`v1:${generateKey()}`);
+
+  it.each([
+    ['in-memory', async () => buildIntegrationRepository(keyring)],
+    ['postgres (pglite)', async () => buildPgIntegrationRepository(await newPglite(), keyring)],
+  ] as const)(
+    '%s encrypts config.token and config.pat on write without double-encrypting',
+    async (_label, build) => {
+      const repo = await build();
+      const preEncrypted = encryptSecret(keyring, 'ghp_already_encrypted');
+      const created = await repo.create({
+        tenantId: tenantA,
+        provider: 'github',
+        name: 'enc-test',
+        config: {
+          owner: 'acme',
+          repo: 'widgets',
+          token: 'ghp_plain_token',
+          pat: preEncrypted,
+        },
+      });
+
+      expect(created.config.owner).toBe('acme');
+      expect(created.config.repo).toBe('widgets');
+      expect(created.config.token).not.toBe('ghp_plain_token');
+      expect(isEncryptedSecret(String(created.config.token))).toBe(true);
+      expect(decryptSecret(keyring, String(created.config.token))).toBe('ghp_plain_token');
+
+      // Already-encrypted envelope must not be double-encrypted.
+      expect(created.config.pat).toBe(preEncrypted);
+      expect(decryptSecret(keyring, String(created.config.pat))).toBe('ghp_already_encrypted');
+    },
+  );
+
+  it('migrateIntegrationCredentials encrypts legacy plaintext rows idempotently in Postgres', async () => {
+    const db = await newPglite();
+    const plainRepo = buildPgIntegrationRepository(db);
+    const alreadyEncrypted = encryptSecret(keyring, 'ghp_existing_cipher');
+
+    const legacyTokenRow = await plainRepo.create({
+      tenantId: tenantA,
+      provider: 'github',
+      name: 'legacy-token',
+      config: { owner: 'acme', repo: 'one', token: 'ghp_legacy_1' },
+    });
+    const legacyPatRow = await plainRepo.create({
+      tenantId: tenantA,
+      provider: 'github',
+      name: 'legacy-pat',
+      config: { owner: 'acme', repo: 'two', pat: 'ghp_legacy_2' },
+    });
+    const alreadyEncRow = await plainRepo.create({
+      tenantId: tenantA,
+      provider: 'github',
+      name: 'already-enc',
+      config: { owner: 'acme', repo: 'three', token: alreadyEncrypted },
+    });
+
+    const logger = { info: vi.fn(), warn: vi.fn() } as unknown as Logger;
+    await migrateIntegrationCredentials(db, keyring, logger);
+
+    const encRepo = buildPgIntegrationRepository(db, keyring);
+    const after1 = await encRepo.findById(legacyTokenRow.id, tenantA);
+    const after2 = await encRepo.findById(legacyPatRow.id, tenantA);
+    const after3 = await encRepo.findById(alreadyEncRow.id, tenantA);
+
+    expect(isEncryptedSecret(String(after1?.config.token))).toBe(true);
+    expect(decryptSecret(keyring, String(after1?.config.token))).toBe('ghp_legacy_1');
+    expect(after1?.config.owner).toBe('acme');
+
+    expect(isEncryptedSecret(String(after2?.config.pat))).toBe(true);
+    expect(decryptSecret(keyring, String(after2?.config.pat))).toBe('ghp_legacy_2');
+
+    // Already-encrypted row must remain untouched (no double encryption).
+    expect(after3?.config.token).toBe(alreadyEncrypted);
+
+    // Re-running migration is a no-op and does not re-encrypt or log again.
+    const snapshot1 = after1?.config.token;
+    const snapshot2 = after2?.config.pat;
+    await migrateIntegrationCredentials(db, keyring, logger);
+    expect((await encRepo.findById(legacyTokenRow.id, tenantA))?.config.token).toBe(snapshot1);
+    expect((await encRepo.findById(legacyPatRow.id, tenantA))?.config.pat).toBe(snapshot2);
+    expect(logger.info).toHaveBeenCalledTimes(1);
   });
 });

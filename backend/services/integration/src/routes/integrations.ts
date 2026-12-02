@@ -11,7 +11,7 @@ import {
   type Logger,
   type UUID,
 } from '@aicc/shared';
-import { decryptSecret, parseKeyring } from '@aicc/shared/crypto';
+import { decryptSecret, isEncryptedSecret, type Keyring } from '@aicc/shared/crypto';
 import type { IntegrationRepository } from '../repositories/integration.repository.js';
 import type { SyncRepository } from '../repositories/sync.repository.js';
 import type { ProviderRegistry } from '../providers/registry.js';
@@ -23,6 +23,8 @@ interface Deps {
   providers: ProviderRegistry;
   syncs: SyncRepository;
   bus: EventBus;
+  credentialKeyring?: Keyring;
+  environment?: string;
 }
 
 function requireTenant(tenantId: string): UUID {
@@ -205,31 +207,52 @@ function remediationTitle(proposal: RemediationProposal): string {
 }
 
 /**
- * Resolves `config.token`/`config.pat`, decrypting with the
- * `AICC_CREDENTIAL_KEYS` keyring when one is configured and passing
- * plaintext through otherwise (same tolerance as the kubernetes-service
- * credential path).
+ * Resolves `config.token`/`config.pat`:
+ * - When a keyring is configured, decrypts strictly (`allowPlaintext: false`)
+ *   so plaintext tokens are never accepted alongside an active keyring.
+ * - In `production`, plaintext tokens are never accepted even if no keyring
+ *   was passed.
+ * - In non-production with explicit `AICC_ALLOW_PLAINTEXT_CREDENTIALS=1`
+ *   opt-in (keyring undefined), plaintext tokens pass through while encrypted
+ *   envelopes fail cleanly with 422.
  */
-function resolveToken(raw: unknown): string | undefined {
+export function resolveToken(
+  raw: unknown,
+  keyring: Keyring | undefined,
+  environment = 'development',
+): string | undefined {
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
-  const keys = process.env.AICC_CREDENTIAL_KEYS;
-  if (!keys) return raw;
-  try {
-    return decryptSecret(parseKeyring(keys), raw, { allowPlaintext: true });
-  } catch {
-    // A crypto misconfiguration must surface as a clean 422, never as a 500
-    // reflecting internal error text.
+  if (keyring) {
+    try {
+      return decryptSecret(keyring, raw, { allowPlaintext: false });
+    } catch {
+      // Never surface internal crypto error details or raw token/key material.
+      throw new AppError('VALIDATION_ERROR', 'integration credential could not be decrypted', {
+        statusCode: 422,
+      });
+    }
+  }
+  if (environment === 'production' || isEncryptedSecret(raw)) {
     throw new AppError('VALIDATION_ERROR', 'integration credential could not be decrypted', {
       statusCode: 422,
     });
   }
+  return raw;
 }
 
 export const buildIntegrationRoutes: FastifyPluginAsync<Deps> = async (
   server: FastifyInstance,
   opts,
 ) => {
-  const { logger, integrations, providers, syncs, bus } = opts;
+  const {
+    logger,
+    integrations,
+    providers,
+    syncs,
+    bus,
+    credentialKeyring,
+    environment = 'development',
+  } = opts;
 
   server.get('/v1/providers', async () => ({
     items: providers.list().map((p) => ({ id: p.id, name: p.name })),
@@ -324,7 +347,7 @@ export const buildIntegrationRoutes: FastifyPluginAsync<Deps> = async (
       const rawToken = [integration.config.token, integration.config.pat].find(
         (v): v is string => typeof v === 'string' && v.trim() !== '',
       );
-      const token = resolveToken(rawToken);
+      const token = resolveToken(rawToken, credentialKeyring, environment);
       if (!token) {
         throw new AppError(
           'VALIDATION_ERROR',
