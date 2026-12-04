@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-05
+
+### Added
+
+- **Frontend refresh-token rotation**: `auth.ts` now stores `aicc_refresh_token` alongside `aicc_access_token`, exposes single-flight `refreshSession()`, and `api.ts` transparently refreshes and retries once on `401` before expiring the session.
+- **Settings Security Change Password UI**: added a **Security** section to `Settings` wired to `POST /api/auth/password` via `changePassword()` in `auth.ts`, clearing the revoked refresh token on success.
+
 ## [1.0.1] - 2026-12-05
 
 ### Security
