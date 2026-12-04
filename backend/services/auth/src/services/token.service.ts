@@ -27,6 +27,8 @@ export interface TokenService {
   issue(payload: AccessTokenPayload): Promise<TokenPair>;
   verifyAccess(token: string): Promise<AccessTokenPayload>;
   rotateRefresh(token: string): Promise<TokenPair | undefined>;
+  /** Revoke every outstanding refresh token for a user (password or role change). */
+  revokeAllForUser(sub: UUID): void;
 }
 
 export interface TokenServiceDeps {
@@ -116,6 +118,11 @@ export function buildTokenService(deps: TokenServiceDeps): TokenService {
 
   return {
     async issue(payload) {
+      // ponytail: O(n) sweep of expired refresh entries on every issue; fine for the in-memory store, drop with Redis TTLs.
+      const nowMs = Date.now();
+      for (const [jti, entry] of refreshStore) {
+        if (entry.expiresAt < nowMs) refreshStore.delete(jti);
+      }
       const accessToken = signAccessToken(payload, {
         secret: deps.secret,
         issuer: deps.issuer,
@@ -148,10 +155,16 @@ export function buildTokenService(deps: TokenServiceDeps): TokenService {
         return undefined;
       }
       const stored = refreshStore.get(decoded.jti);
+      if (stored && stored.expiresAt < Date.now()) refreshStore.delete(decoded.jti);
       if (!stored || stored.sub !== decoded.sub || stored.expiresAt < Date.now()) return undefined;
       // One-time use: revoke the old refresh token.
       refreshStore.delete(decoded.jti);
       return this.issue(stored.payload);
+    },
+    revokeAllForUser(sub) {
+      for (const [jti, entry] of refreshStore) {
+        if (entry.sub === sub) refreshStore.delete(jti);
+      }
     },
   };
 }

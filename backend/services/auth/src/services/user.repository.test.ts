@@ -148,6 +148,27 @@ describe.each([
     ).toBeUndefined();
   });
 
+  it('changes a role within its tenant only', async () => {
+    const repo = await build();
+    const target = await repo.create({
+      email: 'rita@aicc.local',
+      displayName: 'Rita',
+      role: 'viewer',
+      tenantId: TENANT_A,
+    });
+
+    // Cross-tenant setRole must return undefined and not mutate state.
+    expect(await repo.setRole(TENANT_B, target.id, 'platform_admin')).toBeUndefined();
+    expect((await repo.findById(TENANT_A, target.id))?.role).toBe('viewer');
+    expect(
+      await repo.setRole(TENANT_A, '99999999-9999-4999-8999-999999999999', 'developer'),
+    ).toBeUndefined();
+
+    const updated = await repo.setRole(TENANT_A, target.id, 'security_engineer');
+    expect(updated?.role).toBe('security_engineer');
+    expect((await repo.findById(TENANT_A, target.id))?.role).toBe('security_engineer');
+  });
+
   it('stores and updates password hashes without exposing them on User objects', async () => {
     const repo = await build();
     const created = await repo.create({
@@ -257,7 +278,8 @@ describe('auth route tenant isolation', () => {
 
     const server = await buildServer({ users: repo });
     const jwtA = tokenFor(userA.id, TENANT_A, userA.email);
-    const jwtB = tokenFor(userB.id, TENANT_B, userB.email);
+    const adminA = tokenFor(userA.id, TENANT_A, userA.email, 'platform_admin');
+    const adminB = tokenFor(userB.id, TENANT_B, userB.email, 'platform_admin');
     const forgedForeignMe = tokenFor(userA.id, TENANT_B, userA.email);
 
     // GET /v1/auth/me — own tenant 200, foreign tenant 404
@@ -291,7 +313,7 @@ describe('auth route tenant isolation', () => {
     const createdRes = await server.inject({
       method: 'POST',
       url: '/v1/users',
-      headers: { authorization: `Bearer ${jwtA}` },
+      headers: { authorization: `Bearer ${adminA}` },
       payload: {
         email: 'carol@tenant-a.local',
         displayName: 'Carol A',
@@ -306,7 +328,7 @@ describe('auth route tenant isolation', () => {
     const patchForeign = await server.inject({
       method: 'PATCH',
       url: `/v1/users/${userA.id}/role`,
-      headers: { authorization: `Bearer ${jwtB}` },
+      headers: { authorization: `Bearer ${adminB}` },
       payload: { role: 'platform_admin' },
     });
     expect(patchForeign.statusCode).toBe(404);
@@ -314,7 +336,7 @@ describe('auth route tenant isolation', () => {
     const patchOwn = await server.inject({
       method: 'PATCH',
       url: `/v1/users/${userA.id}/role`,
-      headers: { authorization: `Bearer ${jwtA}` },
+      headers: { authorization: `Bearer ${adminA}` },
       payload: { role: 'developer' },
     });
     expect(patchOwn.statusCode).toBe(200);
