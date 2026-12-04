@@ -1,12 +1,13 @@
-import { useState, type ComponentType, type ReactNode } from 'react';
-import { Building2, KeyRound, ScrollText, ShieldCheck, Users, Webhook } from 'lucide-react';
+import { useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { Building2, KeyRound, Lock, ScrollText, ShieldCheck, Users, Webhook } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { changePassword } from '@/lib/auth';
 import { titleCase } from '@/lib/format';
 
-type Section = 'org' | 'teams' | 'rbac' | 'policies' | 'tokens' | 'audit';
+type Section = 'org' | 'teams' | 'rbac' | 'policies' | 'tokens' | 'security' | 'audit';
 
 const SECTIONS: {
   id: Section;
@@ -18,6 +19,7 @@ const SECTIONS: {
   { id: 'rbac', label: 'Roles & Access', Icon: ShieldCheck },
   { id: 'policies', label: 'Policies', Icon: ScrollText },
   { id: 'tokens', label: 'API Tokens', Icon: KeyRound },
+  { id: 'security', label: 'Security', Icon: Lock },
   { id: 'audit', label: 'Audit Log', Icon: Webhook },
 ];
 
@@ -58,6 +60,7 @@ export function SettingsPage() {
           {section === 'rbac' && <RbacSettings />}
           {section === 'policies' && <PoliciesSettings />}
           {section === 'tokens' && <TokensSettings />}
+          {section === 'security' && <SecuritySettings />}
           {section === 'audit' && <AuditSettings />}
         </div>
       </div>
@@ -249,6 +252,118 @@ function TokensSettings() {
           </li>
         ))}
       </ul>
+    </SectionCard>
+  );
+}
+
+function SecuritySettings() {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const inputClassName =
+    'w-full rounded-md border border-aion-border bg-aion-surface2 px-3 py-2 text-sm text-aion-text placeholder:text-aion-muted focus:border-aion-accent/50 focus:outline-hidden focus:ring-1 focus:ring-aion-accent/30';
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+
+    if (newPassword.length < 12) {
+      setError('New password must be at least 12 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSuccess('Password updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update password.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <SectionCard
+      title="Security"
+      description="Change your account password. All active refresh tokens will be revoked."
+    >
+      <form onSubmit={handleSubmit} className="max-w-md space-y-4">
+        <div>
+          <label
+            className="mb-1 block text-xs uppercase tracking-wider text-aion-muted"
+            htmlFor="security-current-password"
+          >
+            Current password (optional)
+          </label>
+          <input
+            id="security-current-password"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="••••••••••••"
+            className={inputClassName}
+          />
+        </div>
+        <div>
+          <label
+            className="mb-1 block text-xs uppercase tracking-wider text-aion-muted"
+            htmlFor="security-new-password"
+          >
+            New password
+          </label>
+          <input
+            id="security-new-password"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="At least 12 characters"
+            className={inputClassName}
+          />
+        </div>
+        <div>
+          <label
+            className="mb-1 block text-xs uppercase tracking-wider text-aion-muted"
+            htmlFor="security-confirm-password"
+          >
+            Confirm new password
+          </label>
+          <input
+            id="security-confirm-password"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter new password"
+            className={inputClassName}
+          />
+        </div>
+        {error && <p className="text-xs text-aion-danger">{error}</p>}
+        {success && <p className="text-xs text-aion-ok">{success}</p>}
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" size="sm" disabled={submitting}>
+            {submitting ? 'Updating…' : 'Update password'}
+          </Button>
+        </div>
+      </form>
     </SectionCard>
   );
 }

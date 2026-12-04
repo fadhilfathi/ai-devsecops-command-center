@@ -313,4 +313,66 @@ describe('api auth integration', () => {
     await api.assets();
     expect(getToken()).toBeNull();
   });
+
+  it('refreshes on 401 and retries once with the new Bearer token', async () => {
+    vi.stubEnv('VITE_USE_MOCKS', 'false');
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ accessToken: 'tok-1', refreshToken: 'ref-1' }),
+      })
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ accessToken: 'tok-2', refreshToken: 'ref-2' }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] });
+    vi.stubGlobal('fetch', fetchSpy);
+    const { api } = await import('./api');
+    const { getRefreshToken, getToken, login } = await import('./auth');
+
+    await login('admin@aicc.local', 'password');
+    await api.assets();
+
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      3,
+      '/api/auth/refresh',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: 'ref-1' }),
+      }),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      4,
+      '/api/assets',
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer tok-2' }),
+      }),
+    );
+    expect(getToken()).toBe('tok-2');
+    expect(getRefreshToken()).toBe('ref-2');
+  });
+
+  it('calls sessionExpired when 401 refresh fails', async () => {
+    vi.stubEnv('VITE_USE_MOCKS', 'false');
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ accessToken: 'tok-1', refreshToken: 'ref-1' }),
+      })
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+    vi.stubGlobal('fetch', fetchSpy);
+    const { api } = await import('./api');
+    const { getRefreshToken, getToken, isAuthRequired, login } = await import('./auth');
+
+    await login('admin@aicc.local', 'password');
+    await api.assets();
+
+    expect(getToken()).toBeNull();
+    expect(getRefreshToken()).toBeNull();
+    expect(isAuthRequired()).toBe(true);
+  });
 });

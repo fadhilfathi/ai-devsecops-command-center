@@ -86,7 +86,7 @@ import {
   mockWorkloadCosts,
   mockTopologyGraph,
 } from './infrastructure.mock';
-import { getToken, isAuthRequired, sessionExpired } from './auth';
+import { getToken, isAuthRequired, refreshSession, sessionExpired } from './auth';
 
 // Mocks stay the default so the app renders with no backend running; set
 // VITE_USE_MOCKS=false to hit the real services (see frontend/README.md).
@@ -128,6 +128,35 @@ export function useApiHealth(): ApiHealthState {
   return useSyncExternalStore(apiHealth.subscribe, apiHealth.get);
 }
 
+async function fetchWithAuth(path: string, init?: RequestInit): Promise<Response> {
+  const buildInit = (): RequestInit => {
+    const token = getToken();
+    // Prefer a real bearer token; fall back to the legacy tenant header
+    // (matches every service's AUTH_DEV_BYPASS dev/test default) only
+    // before the first login attempt — keeps the app usable before S6-2's
+    // login screen without silently retrying it after a 401.
+    return {
+      ...init,
+      credentials: 'include',
+      headers: {
+        ...(init?.headers as Record<string, string> | undefined),
+        ...(token ? { authorization: `Bearer ${token}` } : { 'x-tenant-id': TENANT_ID }),
+      },
+    };
+  };
+
+  let res = await fetch(`/api${path}`, buildInit());
+  if (res.status === 401) {
+    if (await refreshSession()) {
+      res = await fetch(`/api${path}`, buildInit());
+    }
+    if (res.status === 401) {
+      sessionExpired();
+    }
+  }
+  return res;
+}
+
 /**
  * Fetch `path`, apply `transform` to the raw JSON, and fall back to
  * `fallback` on any error (mocks on, mock-only endpoint, non-2xx, or thrown
@@ -150,18 +179,7 @@ async function getRaw<Raw, T>(
     return fallback;
   }
   try {
-    const token = getToken();
-    // Prefer a real bearer token; fall back to the legacy tenant header
-    // (matches every service's AUTH_DEV_BYPASS dev/test default) only
-    // before the first login attempt — keeps the app usable before S6-2's
-    // login screen without silently retrying it after a 401.
-    const headers: Record<string, string> = token
-      ? { authorization: `Bearer ${token}` }
-      : { 'x-tenant-id': TENANT_ID };
-    const res = await fetch(`/api${path}`, { credentials: 'include', headers });
-    if (res.status === 401) {
-      sessionExpired();
-    }
+    const res = await fetchWithAuth(path);
     if (!res.ok) {
       console.warn(`AionUi: ${path} -> HTTP ${res.status}, using fallback`);
       recordFailure(path);
@@ -243,21 +261,19 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (isAuthRequired()) {
     throw new Error('Log in to run agent tasks.');
   }
-  const token = getToken();
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    ...(token ? { authorization: `Bearer ${token}` } : { 'x-tenant-id': TENANT_ID }),
-  };
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { ...init, credentials: 'include', headers });
+    res = await fetchWithAuth(path, {
+      ...init,
+      headers: {
+        'content-type': 'application/json',
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    });
   } catch (err) {
     console.warn(`AionUi: ${path} -> request failed`, err);
     recordFailure(path);
     throw new Error('Request failed — is the backend running?', { cause: err });
-  }
-  if (res.status === 401) {
-    sessionExpired();
   }
   if (!res.ok) {
     console.warn(`AionUi: ${path} -> HTTP ${res.status}`);
@@ -508,14 +524,7 @@ export const api = {
     }
     const path = `/sboms/${encodeURIComponent(id)}/export?format=${format}`;
     try {
-      const token = getToken();
-      const headers: Record<string, string> = token
-        ? { authorization: `Bearer ${token}` }
-        : { 'x-tenant-id': TENANT_ID };
-      const res = await fetch(`/api${path}`, { credentials: 'include', headers });
-      if (res.status === 401) {
-        sessionExpired();
-      }
+      const res = await fetchWithAuth(path);
       if (res.status === 501) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         throw new SbomExportUnsupportedError(
