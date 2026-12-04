@@ -33,6 +33,7 @@ export interface UserRepository {
   findCredentialByEmail(email: string): Promise<UserCredentialRecord | undefined>;
   create(input: CreateUserInput): Promise<User>;
   setActive(tenantId: UUID, id: UUID, active: boolean): Promise<User | undefined>;
+  setRole(tenantId: UUID, id: UUID, role: UserRole): Promise<User | undefined>;
   setPasswordHash(tenantId: UUID, id: UUID, passwordHash: string): Promise<boolean>;
 }
 
@@ -104,6 +105,13 @@ export function buildUserRepository(): UserRepository {
       const u = users.get(id);
       if (!u || u.tenantId !== tenantId) return undefined;
       const updated: User = { ...u, active, updatedAt: now() };
+      users.set(id, updated);
+      return updated;
+    },
+    async setRole(tenantId, id, role) {
+      const u = users.get(id);
+      if (!u || u.tenantId !== tenantId) return undefined;
+      const updated: User = { ...u, role, updatedAt: now() };
       users.set(id, updated);
       return updated;
     },
@@ -194,6 +202,13 @@ export function buildPgUserRepository(db: Queryable): UserRepository {
       const { rows } = await db.query<UserRow>(
         'UPDATE users SET active = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *',
         [id, tenantId, active],
+      );
+      return rows[0] ? rowToUser(rows[0]) : undefined;
+    },
+    async setRole(tenantId, id, role) {
+      const { rows } = await db.query<UserRow>(
+        'UPDATE users SET role = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *',
+        [id, tenantId, role],
       );
       return rows[0] ? rowToUser(rows[0]) : undefined;
     },

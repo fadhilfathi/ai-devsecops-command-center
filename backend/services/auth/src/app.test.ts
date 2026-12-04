@@ -204,7 +204,7 @@ test('POST /v1/users with password + POST /v1/auth/login + POST /v1/auth/refresh
       payload: { email: 'analyst@aicc.local', password: 'initial-analyst-password' },
     });
     expect(userLogin.statusCode).toBe(200);
-    const { accessToken: userToken } = userLogin.json();
+    const { accessToken: userToken, refreshToken: userRefresh } = userLogin.json();
 
     // Change password requires valid currentPassword when a hash already exists.
     const badChange = await server.inject({
@@ -230,6 +230,14 @@ test('POST /v1/users with password + POST /v1/auth/login + POST /v1/auth/refresh
     expect(okChange.statusCode).toBe(200);
     expect(okChange.json()).toEqual({ ok: true });
 
+    // Password change revokes refresh tokens issued before it.
+    const staleRefresh = await server.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: userRefresh },
+    });
+    expect(staleRefresh.statusCode).toBe(401);
+
     // Old password fails, new password succeeds.
     const oldLogin = await server.inject({
       method: 'POST',
@@ -244,6 +252,84 @@ test('POST /v1/users with password + POST /v1/auth/login + POST /v1/auth/refresh
       payload: { email: 'analyst@aicc.local', password: 'updated-analyst-password' },
     });
     expect(newLogin.statusCode).toBe(200);
+
+    await server.close();
+  } finally {
+    if (prev === undefined) delete process.env.AUTH_DEV_BYPASS;
+    else process.env.AUTH_DEV_BYPASS = prev;
+  }
+});
+
+test('only platform_admin may create users or change roles; role changes persist', async () => {
+  const prev = process.env.AUTH_DEV_BYPASS;
+  process.env.AUTH_DEV_BYPASS = 'false';
+  try {
+    const server = await buildServer();
+    const tenantId = '00000000-0000-4000-8000-000000000000';
+    const admin = signAccessToken(
+      { sub: '00000000-0000-4000-8000-000000000001', role: 'platform_admin', tenantId },
+      tokenOpts,
+    );
+    const viewer = signAccessToken(
+      { sub: '00000000-0000-4000-8000-0000000000ff', role: 'viewer', tenantId },
+      tokenOpts,
+    );
+    const foreignAdmin = signAccessToken(
+      {
+        sub: '00000000-0000-4000-8000-0000000000fe',
+        role: 'platform_admin',
+        tenantId: '22222222-2222-4222-8222-222222222222',
+      },
+      tokenOpts,
+    );
+    const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+    const newUser = { email: 'eve@aicc.local', displayName: 'Eve', role: 'platform_admin' };
+
+    const viewerCreate = await server.inject({
+      method: 'POST',
+      url: '/v1/users',
+      headers: auth(viewer),
+      payload: newUser,
+    });
+    expect(viewerCreate.statusCode).toBe(403);
+
+    const created = await server.inject({
+      method: 'POST',
+      url: '/v1/users',
+      headers: auth(admin),
+      payload: { ...newUser, role: 'viewer' },
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().user.id as string;
+
+    const viewerPatch = await server.inject({
+      method: 'PATCH',
+      url: `/v1/users/${id}/role`,
+      headers: auth(viewer),
+      payload: { role: 'platform_admin' },
+    });
+    expect(viewerPatch.statusCode).toBe(403);
+
+    const foreignPatch = await server.inject({
+      method: 'PATCH',
+      url: `/v1/users/${id}/role`,
+      headers: auth(foreignAdmin),
+      payload: { role: 'platform_admin' },
+    });
+    expect(foreignPatch.statusCode).toBe(404);
+
+    const patched = await server.inject({
+      method: 'PATCH',
+      url: `/v1/users/${id}/role`,
+      headers: auth(admin),
+      payload: { role: 'security_engineer' },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().user.role).toBe('security_engineer');
+
+    const list = await server.inject({ method: 'GET', url: '/v1/users', headers: auth(admin) });
+    const persisted = list.json().items.find((u: { id: string }) => u.id === id);
+    expect(persisted.role).toBe('security_engineer');
 
     await server.close();
   } finally {

@@ -4,7 +4,7 @@
  * Sprint 1 uses email + password-less dev login (POST /dev-login).
  * Real credential-based auth, MFA, and SSO are added in Sprint 2.
  */
-import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   AppError,
@@ -55,7 +55,14 @@ const ChangePasswordSchema = z.object({
 const CreateUserSchema = z.object({
   email: z.string().email(),
   displayName: z.string().min(1).max(120),
-  role: z.enum(['platform_admin', 'security_analyst', 'compliance_officer', 'developer', 'viewer']),
+  role: z.enum([
+    'platform_admin',
+    'security_engineer',
+    'security_analyst',
+    'compliance_officer',
+    'developer',
+    'viewer',
+  ]),
   password: PasswordSchema.optional(),
 });
 
@@ -65,6 +72,13 @@ function requireTenant(tenantId: string | undefined, reply: FastifyReply): strin
     return undefined;
   }
   return tenantId;
+}
+
+// Role comes only from the verified access token (buildAuthHook), never from the body or headers.
+function requireAdmin(req: FastifyRequest): void {
+  if (req.userRole !== 'platform_admin') {
+    throw new ForbiddenError("Requires role 'platform_admin'");
+  }
 }
 
 export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyInstance, opts) => {
@@ -195,6 +209,7 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
 
       const newHash = await hashPassword(body.newPassword);
       await users.setPasswordHash(tenantId, user.id, newHash);
+      tokens.revokeAllForUser(user.id);
       return { ok: true };
     },
   );
@@ -219,6 +234,7 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
 
   // POST /v1/users
   server.post('/v1/users', async (req, reply) => {
+    requireAdmin(req);
     const tenantId = requireTenant(req.tenantId, reply);
     if (!tenantId) return;
     const { password, ...userFields } = CreateUserSchema.parse(req.body);
@@ -231,14 +247,16 @@ export const buildAuthRoutes: FastifyPluginAsync<Deps> = async (server: FastifyI
   server.patch<{ Params: { id: string }; Body: { role: UserRole } }>(
     '/v1/users/:id/role',
     async (req, reply) => {
+      requireAdmin(req);
       const tenantId = requireTenant(req.tenantId, reply);
       if (!tenantId) return;
       const body = z.object({ role: CreateUserSchema.shape.role }).parse(req.body);
-      const updated = await users.findById(tenantId, req.params.id);
+      const updated = await users.setRole(tenantId, req.params.id, body.role);
       if (!updated) throw new NotFoundError('User', req.params.id);
-      // In a real impl we'd persist the role change. Sprint 1 only validates.
-      logger.info({ userId: updated.id, role: body.role }, 'role change requested');
-      return { user: { ...updated, role: body.role as User['role'] } };
+      // Refresh reissues the stored claims, so old refresh tokens would keep the old role.
+      tokens.revokeAllForUser(updated.id);
+      logger.info({ userId: updated.id, role: body.role }, 'role changed');
+      return { user: updated };
     },
   );
 

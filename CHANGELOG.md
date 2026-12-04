@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-05
+
+### Security
+
+- **`auth-service` admin guard**: `POST /v1/users` and
+  `PATCH /v1/users/:id/role` now require the verified token role
+  `platform_admin` (403 otherwise); previously any authenticated tenant user
+  could create a `platform_admin` account.
+- **Persisted role changes**: `PATCH /v1/users/:id/role` stores the new role
+  via tenant-scoped `UserRepository.setRole` (in-memory + Postgres), accepts
+  `security_engineer`, and revokes the user's outstanding refresh tokens.
+- **Refresh-token revocation on password change**: `POST /v1/auth/password`
+  revokes every refresh token of the user; expired refresh entries are swept
+  from the in-memory store.
+
 ## [1.0.0] - 2026-12-03
 
 Sprints 11–12 and release hardening — credential authentication, tenant
