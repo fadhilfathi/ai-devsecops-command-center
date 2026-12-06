@@ -48,9 +48,11 @@ export function startOtel(opts: OtelBootstrapOptions): void {
     }),
 
     traceExporter: new OTLPTraceExporter({ url: `${endpoint}` }),
-    metricReader: new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({ url: `${endpoint}` }),
-    }),
+    metricReaders: [
+      new PeriodicExportingMetricReader({
+        exporter: new OTLPMetricExporter({ url: `${endpoint}` }),
+      }),
+    ],
 
     instrumentations: [
       getNodeAutoInstrumentations({
