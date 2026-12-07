@@ -27,10 +27,10 @@ classifiers = [
   "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-  "fastapi==0.165.0",
+  "fastapi==0.165.1",
   "uvicorn[standard]==0.55.0",
   "pydantic==2.14.4",
-  "pydantic-settings==2.16.3",
+  "pydantic-settings==2.16.4",
   "httpx==0.29.0",
   "anyio==4.16.0",
   "tenacity==9.2.1",
@@ -39,13 +39,13 @@ dependencies = [
   "python-dateutil==4.0.0",
   "networkx==3.6.1",
   "prometheus-client==0.26.0",
-  "opentelemetry-api==1.45.2",
-  "opentelemetry-sdk==1.45.2",
-  "opentelemetry-exporter-otlp==1.45.2",
-  "opentelemetry-instrumentation-fastapi==0.66b2",
-  "opentelemetry-instrumentation-httpx==0.66b2",
+  "opentelemetry-api==1.45.3",
+  "opentelemetry-sdk==1.45.3",
+  "opentelemetry-exporter-otlp==1.45.3",
+  "opentelemetry-instrumentation-fastapi==0.66b3",
+  "opentelemetry-instrumentation-httpx==0.66b3",
   "PyJWT[crypto]==2.15.1",
-  "cachetools==8.0.4",
+  "cachetools==8.0.5",
 ]
 
 [project.optional-dependencies]
