@@ -27,10 +27,10 @@ classifiers = [
 ]
 dependencies = [
   # HTTP & API
-  "fastapi==0.165.0",
-  "uvicorn[standard]==0.54.0",
+  "fastapi==0.165.1",
+  "uvicorn[standard]==0.55.0",
   "pydantic==2.14.4",
-  "pydantic-settings==2.16.3",
+  "pydantic-settings==2.16.4",
   "httpx==0.29.0",
   # Async + utilities
   "anyio==4.16.0",
@@ -40,15 +40,15 @@ dependencies = [
   "python-dateutil==4.0.0",
   # Observability — SREEngineer-conformant
   "prometheus-client==0.26.0",
-  "opentelemetry-api==1.45.2",
-  "opentelemetry-sdk==1.45.2",
-  "opentelemetry-exporter-otlp==1.45.2",
-  "opentelemetry-instrumentation-fastapi==0.66b2",
-  "opentelemetry-instrumentation-httpx==0.66b2",
+  "opentelemetry-api==1.45.3",
+  "opentelemetry-sdk==1.45.3",
+  "opentelemetry-exporter-otlp==1.45.3",
+  "opentelemetry-instrumentation-fastapi==0.66b3",
+  "opentelemetry-instrumentation-httpx==0.66b3",
   # Auth — JWT validation against auth-service
   "PyJWT[crypto]==2.15.1",
   # Caching / rate limit tracking
-  "cachetools==8.0.3",
+  "cachetools==8.0.5",
   # S2.8 hardening: per-feed validation + safe parsers
   "jsonschema==4.26.0",
   "defusedxml==0.7.1",
