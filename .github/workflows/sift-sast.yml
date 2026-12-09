@@ -1,0 +1,25 @@
+name: SIFT SAST Triage (Dry Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sarif:
+        description: Path to input SARIF 2.1.0 file
+        required: true
+        default: results.sarif
+
+permissions:
+  contents: read
+
+jobs:
+  sift-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Run SIFT SAST (dry-run)
+        uses: fadhilfathi/sift-sast@542d696db3d078a101bcfbaed6fc8389041b118c # v0.3.0
+        with:
+          sarif: ${{ github.event.inputs.sarif }}
+          dry-run: 'true'
+          comment-on-pr: 'false'
