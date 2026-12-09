@@ -21,5 +21,5 @@ jobs:
         uses: fadhilfathi/sift-sast@542d696db3d078a101bcfbaed6fc8389041b118c # v0.3.0
         with:
           sarif: ${{ github.event.inputs.sarif }}
-          dry-run: "true"
-          comment-on-pr: "false"
+          dry-run: 'true'
+          comment-on-pr: 'false'
